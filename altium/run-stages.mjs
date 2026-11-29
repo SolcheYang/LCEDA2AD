@@ -290,17 +290,17 @@ async function main() {
     }
   }
   let model = await loadModel();
-  // UI field overrides (Description / Designator / Comment / Design Item ID).
-  // The server passes them as JSON in COMPONENT_FIELDS; they only affect the
-  // generated library, never the geometry.
+  // UI field overrides (Description / Designator / Comment / Design Item ID /
+  // Type / Manufacturer / Datasheet). The server passes them as JSON in
+  // COMPONENT_FIELDS; they only affect the generated library, never the geometry.
   const rawFields = (() => {
     if (!process.env.COMPONENT_FIELDS) return null;
     try { return JSON.parse(process.env.COMPONENT_FIELDS); } catch { return null; }
   })();
   const fieldOverrides = sanitizeFieldOverrides(rawFields);
   // Compare with the values the emitter would have used anyway: the UI always
-  // posts its four fields, so only a real difference may trigger a rebuild of
-  // an existing SchLib component (an unchanged rerun must stay an idempotent skip).
+  // posts every field, so only a real difference may trigger a rebuild of an
+  // existing SchLib component (an unchanged rerun must stay an idempotent skip).
   const defaultFields = schlibFields(model);
   if (fieldOverrides) model = withFieldOverrides(model, fieldOverrides);
   const effectiveFields = schlibFields(model);

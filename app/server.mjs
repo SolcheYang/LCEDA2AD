@@ -243,7 +243,7 @@ function createJob({ query, requested, options, fields, overwrite }) {
     log: [],
     error: null,
     options: options || { keepDocs: false, makePartLibs: false },
-    // 预览里编辑过的四个元件字段；null = 全部使用模型默认值
+    // 预览里编辑过的元件字段；null = 全部使用模型默认值
     fields: fields || null,
     // 用户在重复对话框里选择「覆盖」：管线强制重画目标库中已有的同名元件
     overwrite: overwrite === true,
@@ -573,7 +573,8 @@ function runPipeline(job, lcsc, paths, options = {}) {
     // 取消哨兵：/api/job/cancel 写这个文件，管线看到后自行收尾。
     if (job.cancelFile) env.CANCEL_FILE = job.cancelFile;
     else delete env.CANCEL_FILE;
-    // 预览里编辑过的元件字段（Description / Designator / Comment / Design Item ID）
+    // 预览里编辑过的元件字段（Description / Designator / Comment / Design Item ID / Type /
+    // Manufacturer / Datasheet）
     // 以 JSON 传给管线；空值时不设置，管线使用模型默认值。
     if (job.fields) env.COMPONENT_FIELDS = JSON.stringify(job.fields);
     else delete env.COMPONENT_FIELDS;
@@ -677,7 +678,7 @@ async function runBuildJob(job) {
     logLine(job, '覆盖目标 SchLib 同名元件：' + (job.overwrite ? '是（界面选择覆盖）' : '否（已存在时幂等跳过）')
       + '；PcbLib 已有同名封装时直接复用，不重画');
     if (job.fields) {
-      const shown = ['designItemId', 'designator', 'comment', 'description']
+      const shown = ['designItemId', 'designator', 'comment', 'description', 'type', 'manufacturer', 'datasheet']
         .filter((k) => typeof job.fields[k] === 'string')
         .map((k) => k + '=' + JSON.stringify(job.fields[k]))
         .join(' · ');
@@ -1062,7 +1063,7 @@ async function apiPreview(url, res) {
 
   try {
     const model = await fetchModelCached(lcsc);
-    // fields = 生成 SchLib 时会写入的四个属性（默认值），页面可直接编辑后再生成。
+    // fields = 生成 SchLib 时会写入的属性（默认值），页面可直接编辑后再生成。
     const payload = {
       ok: true,
       lcsc: model.lcsc || lcsc,

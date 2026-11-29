@@ -37,9 +37,16 @@ const KNOWN_STEPS = ['schlib_part', 'schlib', 'pcblib_part', 'pcblib'];
 // number, so a SchLib written by an older emitter must be redrawn. v16 (SCH):
 // every pin sharing a duplicated name hides its name (the same way a
 // designator-equal name is hidden), so repeated text no longer stacks on the
-// symbol.
+// symbol. v17 (SCH): a duplicated name is hidden only when that pin's name
+// label would land on an already-shown one (pins stacked at the same
+// coordinates); same name at a different position keeps the name. It also adds
+// the user-editable hidden "Type" parameter and leaves the footprint model's
+// library scope at "Any" (no ModelDatafile0 path), so an older SchLib must be
+// redrawn. v18 (SCH): hidden Manufacturer and Datasheet parameters, the latter
+// holding the datasheet URL so Altium exposes it as the component's datasheet
+// link, so a v17 SchLib must be redrawn as well.
 const PIN_SUFFIX = '-p' + (process.env.PIN_LENGTH_MIL || 150);
-export const LIB_MARKER_SCH = 'LCEDA2AD-v16' + PIN_SUFFIX;
+export const LIB_MARKER_SCH = 'LCEDA2AD-v18' + PIN_SUFFIX;
 export const LIB_MARKER_PCB = 'LCEDA2AD-v14' + PIN_SUFFIX;
 // Kept for callers that predate the split; it tracks the PCB library.
 export const LIB_MARKER = LIB_MARKER_PCB;
@@ -47,6 +54,12 @@ export const LIB_MARKER = LIB_MARKER_PCB;
 // (body + pin tips) and uses TopLeft justification, so the text extends away from
 // the component instead of overlapping it.
 const VALUE_MARGIN_MIL = 20;
+// Two pins whose body-end points are closer than this carry their name label
+// at the same spot. Altium draws the label inside the body at the pin's body
+// end, so showing both would paint the same text twice. The tolerance stays
+// well below the usual 50/100 mil pin pitch, so neighbouring pins (even with a
+// duplicated name) still show their labels.
+const PIN_NAME_OVERLAP_MIL = 10;
 const TEMPLATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'altium', 'template-script.pas');
 
 const MIL_PER_MM = 39.37007874015748;
@@ -254,10 +267,47 @@ export function buildSymbolBody(model, lcsc) {
   // parameter so it appears in the Parameters pane (and BOM exports) without
   // painting extra text on the symbol.
   const lcscText = String(lcsc || model.lcsc || '').trim();
+  let paramY = valueY;
   if (lcscText) {
-    const lcscY = valueY - VALUE_MARGIN_MIL;
-    out.push("    W('BS lcscparam " + valueX + "," + lcscY + "');");
-    out.push("    AddParameter(Target, '立创编号', " + quoteWide(lcscText) + ', True, ' + valueX + ', ' + lcscY + ');');
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS lcscparam " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, '立创编号', " + quoteWide(lcscText) + ', True, ' + valueX + ', ' + paramY + ');');
+  }
+  // User-editable "Type" parameter. Like 立创编号 it is metadata: hidden on the
+  // symbol, visible in Altium's Parameters pane / BOM exports. Omitted while the
+  // field is empty, so a component without a type gets no blank row.
+  const typeText = String(fields.type || '').trim();
+  if (typeText) {
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS typeparam " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, 'Type', " + quoteWide(typeText) + ', True, ' + valueX + ', ' + paramY + ');');
+  }
+  // Manufacturer / Datasheet, using the same parameter names as the official
+  // LCSC Altium libraries (`Name=Manufacturer`, `Name=Datasheet` with the PDF
+  // URL as text). Altium maps the Datasheet parameter to the component's
+  // datasheet link, so the URL is clickable from the component's Links /
+  // References; keeping the parameter hidden leaves the symbol text unchanged.
+  const manufacturerText = String(fields.manufacturer || '').trim();
+  if (manufacturerText) {
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS manufacturerparam " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, 'Manufacturer', " + quoteWide(manufacturerText) + ', True, ' + valueX + ', ' + paramY + ');');
+  }
+  const datasheetText = String(fields.datasheet || '').trim();
+  if (datasheetText) {
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS datasheetparam " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, 'Datasheet', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ');');
+    // Altium's documented clickable-link mechanism: a ComponentLinknDescription
+    // / ComponentLinknURL pair shows up as References >> Datasheet on the placed
+    // component. Keep both so the link works whether Altium reads the Datasheet
+    // parameter (LCSC's own libraries) or the ComponentLink pair.
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS datasheetlinkdesc " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, 'ComponentLink1Description', 'Datasheet', True, " + valueX + ', ' + paramY + ');');
+    paramY -= VALUE_MARGIN_MIL;
+    out.push("    W('BS datasheetlinkurl " + valueX + "," + paramY + "');");
+    out.push("    AddParameter(Target, 'ComponentLink1URL', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ');');
   }
   for (const sh of sym.shapes || []) {
     const kind = String(sh.kind || '').toLowerCase();
@@ -282,21 +332,23 @@ export function buildSymbolBody(model, lcsc) {
       }
     }
   }
-  // Pin name visibility. Altium prints the name inside the body, so hide it
-  // when it would only repeat the designator or when several pins share the
-  // same name: then every pin with that name hides it (duplicate names paint
-  // overlapping text), not just the later ones.
-  const nameCounts = new Map();
-  for (const pin of sym.pins || []) {
-    const name = String(pin.name || '~');
-    nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
-  }
+  // Pin name visibility. Altium prints the name inside the body at the pin's
+  // body end, so a name has to be hidden only when it would land on top of a
+  // name that is already shown: pins stacked at the same coordinates. Merely
+  // sharing a name (GND, NC, ...) with a pin somewhere else on the symbol is
+  // not a reason to hide it. The first pin at an occupied spot keeps its name;
+  // later pins whose body ends coincide drop theirs.
+  const shownNameSpots = [];
   for (const pin of sym.pins || []) {
     const p = libPinPlacement(pin);
     const num = String(pin.number == null ? '' : pin.number);
     const name = String(pin.name || '~');
-    const duplicated = (nameCounts.get(name) || 0) > 1;
-    const showName = num !== name && !duplicated;
+    const occupied = name !== '~' && shownNameSpots.some((spot) =>
+      Math.abs(spot.x - p.x) <= PIN_NAME_OVERLAP_MIL
+      && Math.abs(spot.y - p.y) <= PIN_NAME_OVERLAP_MIL);
+    // '~' is the parser's "no pin name" marker; it must never be painted.
+    const showName = name !== '~' && num !== name && !occupied;
+    if (showName) shownNameSpots.push({ x: p.x, y: p.y });
     out.push('    AddPin(Target, ' + quote(pin.number) + ', ' + quote(pin.name || '~') + ', '
       + [p.x, p.y, pin.length, p.orient].map(int).join(', ') + ', '
       + quote(String(pin.electrical || 'passive').toLowerCase()) + ', '

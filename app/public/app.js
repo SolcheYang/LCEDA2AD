@@ -39,7 +39,9 @@ const el = {
   previewPanes: $('preview-panes'), previewSymbol: $('preview-symbol'), previewPcb: $('preview-pcb'),
   previewFields: $('preview-fields'), fieldDescription: $('field-description'),
   fieldDesignator: $('field-designator'), fieldComment: $('field-comment'),
-  fieldDesignItemId: $('field-designItemId'), fieldsReset: $('fields-reset'),
+  fieldDesignItemId: $('field-designItemId'), fieldType: $('field-type'),
+  fieldManufacturer: $('field-manufacturer'), fieldDatasheet: $('field-datasheet'),
+  fieldsReset: $('fields-reset'),
   artifacts: $('artifacts'),
   verChip: $('ver-chip'), updateModal: $('update-modal'), updateClose: $('update-close'),
   updateSub: $('update-sub'), updateNotes: $('update-notes'),
@@ -411,7 +413,7 @@ function selectCandidate(cand, row) {
 /* ─────────────── 预览：选中候选后显示符号（SchLib）与封装（PcbLib） ─────────────── */
 const PREVIEW_API = '/api/preview';
 let previewSeq = 0;
-// 当前元件在服务端算出的四个字段默认值；「恢复默认」回到这里。
+// 当前元件在服务端算出的字段默认值；「恢复默认」回到这里。
 let previewFieldDefaults = null;
 
 const FIELD_INPUTS = {
@@ -419,6 +421,9 @@ const FIELD_INPUTS = {
   designator: () => el.fieldDesignator,
   comment: () => el.fieldComment,
   designItemId: () => el.fieldDesignItemId,
+  type: () => el.fieldType,
+  manufacturer: () => el.fieldManufacturer,
+  datasheet: () => el.fieldDatasheet,
 };
 
 function fillFields(values) {
@@ -431,7 +436,7 @@ function fillFields(values) {
   }
 }
 
-/** 页面上编辑后的四个字段；没有预览数据时返回 null（走服务端默认值）。 */
+/** 页面上编辑后的字段；没有预览数据时返回 null（走服务端默认值）。 */
 function currentFields() {
   if (!previewFieldDefaults) return null;
   const fields = {};
@@ -469,7 +474,7 @@ function renderPreview(data) {
   else previewNote(el.previewSymbol, '该元件没有符号数据');
   if (data.footprintSvg) el.previewPcb.innerHTML = data.footprintSvg;
   else previewNote(el.previewPcb, '该元件没有封装数据');
-  // Description / Designator / Comment / Design Item ID：预览即编辑。
+  // Description / Designator / Comment / Design Item ID / Type / Manufacturer / Datasheet：预览即编辑。
   if (data.fields && typeof data.fields === 'object') {
     fillFields(data.fields);
     el.previewFields.hidden = false;
@@ -670,7 +675,7 @@ async function doBuild() {
         pcbLib: el.pcbLib.value.trim(),
         keepDocs: !!(el.keepDocs && el.keepDocs.checked),
         makePartLibs: !!(el.makePartLibs && el.makePartLibs.checked),
-        // 预览里改过的 Description / Designator / Comment / Design Item ID
+        // 预览里改过的 Description / Designator / Comment / Design Item ID / Type / Manufacturer / Datasheet
         fields: currentFields(),
         overwrite,
       }),

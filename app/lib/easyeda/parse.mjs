@@ -635,6 +635,20 @@ function firstCpara(docs) {
 }
 
 /**
+ * EasyEDA stores a data-manual link in `head.c_para.link`, but it is only
+ * reliable when it points straight at a PDF: for some parts it is a datasheet
+ * (C25804 -> a Mouser PDF), for others the LCSC product page. Keep only the PDF
+ * form here; the product page is resolved separately in fetch-component.mjs.
+ */
+function datasheetOf(docs) {
+  for (const doc of Array.isArray(docs) ? docs : []) {
+    const link = String(doc?.head?.c_para?.link || "").trim();
+    if (/^https?:\/\/\S+\.pdf(?:[?#]\S*)?$/i.test(link)) return link;
+  }
+  return "";
+}
+
+/**
  * EasyEDA stores the designator prefix in `head.c_para.pre` ("R?", "U?", "SW?"…).
  * The SchLib designator is "<PREFIX>??"; keep only A–Z so the value is safe as a
  * Pascal string and matches LCEDA's uppercase prefix.
@@ -692,9 +706,9 @@ export function buildComponentModel(raw, lcscHint = "") {
     description: String(cpara.Description || result.description || "").trim(),
     // EasyEDA's Value field, e.g. C25804: "10kΩ". Many ICs have no Value.
     value: String(cpara.Value || cpara.value || "").trim(),
-    // No trustworthy datasheet field in the public API (head.c_para.link is often a package
-    // drawing or a sibling part's PDF) -> deliberately empty.
-    datasheet: "",
+    // A direct PDF link when EasyEDA carries one; the LCSC item page supplies
+    // the rest (fetch-component.mjs), and the UI can always be edited by hand.
+    datasheet: datasheetOf([...unitDocs, footprintDoc]),
     // LCEDA's designator prefix ("R", "U", "C"…); the SchLib designator is PREFIX + "??".
     designatorPrefix: designatorPrefixOf(cpara),
     symbol: { pins, shapes, texts: [] },

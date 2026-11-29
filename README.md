@@ -96,8 +96,11 @@ npm run stop     :: 停止服务
 在左栏搜索结果里**选中一个候选**后，右侧上方会显示它的**符号（SchLib）与封装（PcbLib）预览**
 ——直接来自 EasyEDA 的几何数据，不生成任何文件；预览结果服务端缓存 10 分钟。
 预览下方的「元件字段」可直接编辑 **Description（描述）、Designator（位号）、Comment（注释）、
-Design Item ID（器件 ID）**，默认值取自 EasyEDA；点「生成」时这些编辑值会写入 SchLib
-（Comment 与 Design Item ID 缺省为型号 MPN）。「恢复默认」退回刚选中元件时的值。
+Design Item ID（器件 ID）、Type（类型）、Manufacturer（制造商）、Datasheet（数据手册）**，
+默认值取自 EasyEDA（Manufacturer/Datasheet 会从元件数据与立创商品页补齐）；点「生成」时
+这些编辑值会写入 SchLib（Comment 与 Design Item ID 缺省为型号 MPN，Type 默认为空、
+可手动输入；Datasheet 为 URL，写入后是 Altium 可点击的数据手册链接）。
+「恢复默认」退回刚选中元件时的值。
 已存在于目标 SchLib 的元件现在由脚本原地更新：只删除同名元件（新/旧 Design Item ID 或 LCSC），
 再按当前字段重画；库里其它元件不受影响，不会被整库重建或删除。
 
@@ -322,7 +325,7 @@ jobs\_lib-registry.json            内部版本登记表
   - 生成的 SchLib 组件在 Parameters 里固定多一栏 `立创编号`，值为输入的 LCSC
     编号（如 `C25804`）；默认隐藏（`IsHidden=True`），不占符号显示区域，但会出现在
     Altium 的 Parameters 面板并参与 BOM。
-  - 该参数与四个可编辑字段无关，始终由 `model.lcsc` 写入；`Value` 参数仍按原规则
+  - 该参数与可编辑字段无关，始终由 `model.lcsc` 写入；`Value` 参数仍按原规则
     仅在有值时生成。
   - SchLib 版本标记升到 `LCEDA2AD-v15`（PcbLib 保持 `v14`）；已有同名组件的处理
     规则不变：单组件库自动备份重建，多组件库需手动删除该组件或换用新库路径。
@@ -335,6 +338,34 @@ jobs\_lib-registry.json            内部版本登记表
     仍然隐藏 Name。
   - SchLib 版本标记升到 `LCEDA2AD-v16`（PcbLib 保持 `v14`），已有同名组件按版本
     规则自动替换重画。
+- **v17 Name 只在位置重叠时隐藏 + Type 参数 + 封装绑定 Any**（`LCEDA2AD-v17-p150`）：
+  - **Pin Name 可见性**：不再按“名字相同”整组隐藏。Altium 把 Name 画在引脚本体端点
+    附近，只有两个引脚的**本体端点坐标重叠**（相距 ≤ 10 mil，即叠在同一位置）时，
+    后一个引脚的 Name 才隐藏，避免同一文字叠画；同名但分布在不同位置的引脚
+    （如多个 `GND` / `NC` / `PGND`）各自显示 Name。Name 与 Designator 相同仍隐藏，
+    Name 为 `~`（无名字）也隐藏。
+  - **SchLib Parameters 新增 `Type`**：预览页「元件字段」新增可手动输入的
+    **Type（类型）**，有值时以隐藏参数 `Type` 写入组件（与 `立创编号` 一样出现在
+    Parameters 面板/BOM，不上符号显示区）；留空则不生成该参数。
+  - **封装绑定改为 Any**：`AddDataFileLink(<封装名>, '', 'PCBLib')` 之后**不再**把
+    `DatafileLink[0].Location` 指向具体 PcbLib 路径。RECORD=45 不再写
+    `ModelDatafile0=<绝对路径>`，对应 PCB Model 对话框里库范围选 **Any**：按
+    `ModelName` 在所有可用库中查找封装，目标库搬家/改路径后绑定不失效。
+  - SchLib 版本标记升到 `LCEDA2AD-v17`（PcbLib 保持 `v14`）；旧版同名组件按版本
+    规则自动替换重画，`ModelDatafile0` 路径随之消失。
+- **v18 SchLib 增加 Manufacturer / Datasheet 参数**（`LCEDA2AD-v18-p150`）：
+  - 与立创官方 Altium 库同名同格式：隐藏参数 `Manufacturer`（值 = 制造商，如
+    `TI(德州仪器)`）与隐藏参数 `Datasheet`（值 = 数据手册 PDF 的 URL）。
+  - 同时写入隐藏的 `ComponentLink1Description=Datasheet` + `ComponentLink1URL=<URL>`
+    参数对（Altium 文档化的链接机制），放置到原理图后右键 **References → Datasheet**
+    可直接打开 PDF；名为 `Datasheet` 的参数本身也与立创库一致，作为组件数据手册链接。
+    手工输入的 `www.xxx.com/...pdf` 会自动补 `https://`，本地路径与 `file:` 链接不变。
+  - 数据来源：EasyEDA 封装文档 `c_para.link` 是 PDF 时直接采用；否则从立创商品页
+    （`item.szlcsc.com`，`#myPdfIframe` / schema.org `subjectOf`）解析；两者都没有
+    时留空，可在预览页手动填写。
+  - 预览页「元件字段」新增 Manufacturer 与 Datasheet 两个可编辑输入框；留空则不生成
+    对应参数。
+  - SchLib 版本标记升到 `LCEDA2AD-v18`（PcbLib 保持 `v14`），旧版同名组件自动替换重画。
 - **直写目标库**：目标 `pcblib` / `schlib` 两阶段始终执行；`pcblib_part` /
   `schlib_part` 仅在勾选「生成单件库」时执行，写入 `<outDir>\<元件名>\`。
 - **可选中间产物**：UI 勾选 `KEEP_DOCS` / `MAKE_PART_LIBS` 控制是否保留
@@ -354,7 +385,9 @@ jobs\_lib-registry.json            内部版本登记表
   未出现该记录）。未知的模型图形会记入日志的 `skippedShapes=N`。
 - 符号参数（SchDoc 的 `RECORD=41`，如 SupplierPart、Datasheet）没有重建；
   库组件保留 LibReference、描述、Designator、引脚和图形。SchLib 组件固定注入一个
-  隐藏的 `立创编号` 参数（值 = LCSC 编号，v15 起）；除此之外 EasyEDA 自带的参数仍未重建。
+  隐藏的 `立创编号` 参数（值 = LCSC 编号，v15 起）；v17 起还会把界面手动输入的
+  `Type` 作为隐藏参数写入（留空则不加）；v18 起再写入隐藏的 `Manufacturer` 与
+  `Datasheet`（后者为可点击的 PDF 链接）。除此之外 EasyEDA 自带的参数仍未重建。
 - 封装重建**除 99/101 外的每个 EasyEDA 层**：焊盘（含旋转、NPTH 孔、钢网/阻焊扩边）、
   丝印线/圆弧/矩形、阻焊/钢网层、Multi 层图形，以及制造层 `SOLIDREGION` 填充多边形。
   层映射：1→Top、2→Bottom、3→TopOverlay、4→BottomOverlay、5→TopPaste、6→BottomPaste、

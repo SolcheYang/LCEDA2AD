@@ -132,7 +132,7 @@ body {
 .preview-canvas svg { width: 100%; height: 100%; display: block; }
 .preview-canvas .pv-note { margin: 0; color: var(--muted); font-size: 12px; }
 
-/* 元件字段：Description / Designator / Comment / Design Item ID（预览即编辑） */
+/* 元件字段：Description / Designator / Comment / Design Item ID / Type / Manufacturer / Datasheet（预览即编辑） */
 .preview-fields {
   flex: none; display: flex; flex-direction: column; gap: 8px;
   padding-top: 10px; border-top: 1px dashed var(--line);
@@ -153,6 +153,7 @@ body {
   outline: 2px solid rgba(37, 99, 235, .25); border-color: var(--brand);
 }
 .pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.pf-grid .pf-wide { grid-column: 1 / -1; }
 
 .card {
   background: var(--card);

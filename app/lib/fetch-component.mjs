@@ -40,12 +40,31 @@ function extractParamList(html) {
   return null;
 }
 
-async function lcscParamDescription(rawResult) {
+/**
+ * The LCSC product page embeds the datasheet PDF, both as the #myPdfIframe
+ * source and as schema.org `subjectOf.url`. Prefer the iframe (already the
+ * clean PDF URL, only a `#page=…` fragment to drop).
+ */
+function extractDatasheet(html) {
+  const text = String(html || "");
+  let url = "";
+  const iframe = text.match(/id="myPdfIframe"[^>]*\bsrc="([^"]+)"/i);
+  if (iframe) url = iframe[1];
+  if (!url) {
+    const subject = text.match(/"subjectOf"\s*:\s*\{[^}]*?"url"\s*:\s*"([^"]+)"/i);
+    if (subject) url = subject[1];
+  }
+  url = url.replace(/&amp;/g, "&").split("#")[0].trim();
+  return /^https?:\/\/\S+\.pdf(?:\?\S*)?$/i.test(url) ? url : "";
+}
+
+async function lcscItemDetails(rawResult) {
+  const empty = { description: "", datasheet: "" };
   const link = String(
     rawResult?.packageDetail?.dataStr?.head?.c_para?.link ||
     rawResult?.dataStr?.head?.c_para?.link || ""
   ).trim();
-  if (!LCSC_ITEM_RE.test(link)) return "";
+  if (!LCSC_ITEM_RE.test(link)) return empty;
   try {
     const response = await fetch(link, {
       redirect: "follow",
@@ -56,21 +75,27 @@ async function lcscParamDescription(rawResult) {
         Accept: "text/html,application/xhtml+xml",
       },
     });
-    if (!response.ok) return "";
-    const list = extractParamList(await response.text());
-    if (!Array.isArray(list)) return "";
+    if (!response.ok) return empty;
+    const html = await response.text();
+    const datasheet = extractDatasheet(html);
+    const list = extractParamList(html);
     let text = "";
-    for (const item of list) {
-      const name = String(item?.parameterName || "").trim();
-      const value = String(item?.parameterDetailValue || item?.parameterValue || "").trim();
-      if (!name || !value || value === "-" || value === "—") continue;
-      const piece = name + ":" + value;
-      if (text && (text + ";" + piece).length > 400) break;
-      text = text ? text + ";" + piece : piece;
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        const name = String(item?.parameterName || "").trim();
+        const value = String(item?.parameterDetailValue || item?.parameterValue || "").trim();
+        if (!name || !value || value === "-" || value === "—") continue;
+        const piece = name + ":" + value;
+        if (text && (text + ";" + piece).length > 400) break;
+        text = text ? text + ";" + piece : piece;
+      }
     }
-    return text ? text + ";" : "";
+    return {
+      description: text ? text + ";" : "",
+      datasheet,
+    };
   } catch {
-    return "";
+    return empty;
   }
 }
 
@@ -154,9 +179,10 @@ export async function fetchComponentModel(lcsc) {
   }
   try {
     const model = buildComponentModel(raw, id);
-    if (!model.description) {
-      const fallback = await lcscParamDescription(raw.result);
-      if (fallback) model.description = fallback;
+    if (!model.description || !model.datasheet) {
+      const extra = await lcscItemDetails(raw.result);
+      if (!model.description && extra.description) model.description = extra.description;
+      if (!model.datasheet && extra.datasheet) model.datasheet = extra.datasheet;
     }
     return model;
   } catch (error) {

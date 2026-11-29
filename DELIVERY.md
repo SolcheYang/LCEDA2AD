@@ -24,9 +24,11 @@
 | 失败/卡住后恢复 | 进度卡片新增「刷新」（重读作业，页面刷新后按 `/api/health.activeJobId` 接回）与「重置」（先 `/api/job/cancel` 终止管线再清空面板） | `POST /api/job/cancel` + health `activeJobId`；面板状态与日志一并复位 |
 | SchLib Description / Value | Description 取 EasyEDA `result.description`；Value 取 `c_para.Value`，有值则新建可见 `Value` 参数 | C25804：`10KΩ (1002) ±1%` / `10kΩ`（可见）；C92116 接口返回空描述/无 Value |
 | SchLib 立创编号参数 | 生成的 SchLib 组件固定带一个隐藏 `立创编号` 参数，值 = 输入的 LCSC 编号（v15 起） | 生成的 `job.pas` 含 `AddParameter(Target, '立创编号', 'C25804', True, ...)`；GBK 编码与 `validatePas` 校验通过 |
-| SchLib 四字段预览与修改 | 预览页显示并可编辑 Description / Designator / Comment / Design Item ID（`/api/preview` 返回 `fields`，`/api/build` 接收 `fields`，管线以 `COMPONENT_FIELDS` 传入）；SchDoc 与 SchLib 共用同一套默认值 | `app/lib/component-fields.mjs`；`schlibFields()` 在预览、文档与库发射器中共用 |
+| SchLib 字段预览与修改 | 预览页显示并可编辑 Description / Designator / Comment / Design Item ID / Type / Manufacturer / Datasheet（`/api/preview` 返回 `fields`，`/api/build` 接收 `fields`，管线以 `COMPONENT_FIELDS` 传入）；预览与 SchLib 发射器共用同一套默认值 | `app/lib/component-fields.mjs`；`schlibFields()` 在预览、文档与库发射器中共用 |
+| SchLib Type 参数 | 界面手动输入的 Type 有值时，以隐藏参数 `Type` 写入组件（Parameters 面板/BOM 可见，不上符号）；留空不生成 | 生成的 `job.pas` 含 `AddParameter(Target, 'Type', '<值>', True, ...)` |
+| SchLib Manufacturer / Datasheet 参数 | Manufacturer 取元件 `c_para.Manufacturer`；Datasheet 取 EasyEDA `c_para.link` 的 PDF 或立创商品页数据手册 PDF；两者都以隐藏参数写入（`Name=Manufacturer` / `Name=Datasheet`），与立创官方 Altium 库一致。另写 `ComponentLink1Description=Datasheet` + `ComponentLink1URL=<URL>`，放置后右键 References → Datasheet 可打开 PDF；手工输入域名会自动补 `https://`；留空不生成 | 生成的 `job.pas` 含 `AddParameter(Target, 'Manufacturer', ...)` / `'Datasheet'` / `'ComponentLink1Description'` / `'ComponentLink1URL'` |
 | Pin Name / Value 位置 | Designator=Name 时隐藏 Name；Value 放符号右下角、右下对齐、只显示值 | C25804 引脚 1/2 已验证；C92116 的 Name 与 Designator 不同，保持可见 |
-| 重名引脚隐藏 Name | 多个引脚共用同一个 Name 时，所有同名引脚的 `ShowName=False`（不是只保留一个），避免文字重复/重叠（v16 起）；唯一名字照常显示，Designator 始终显示 | 发射器计算 `PShowName`；C19272232 实测 `NC`/`PGND`/`VAC` 全部隐藏 |
+| Name 仅在位置重叠时隐藏 | 只有同一元件里两个引脚的**本体端点坐标重叠**（相距 ≤10 mil）时，后一个的 Name 才隐藏；同名但位置不同的引脚各自显示 Name。Name=`~` 也隐藏（v17 起） | 发射器按坐标判定并计算 `PShowName`；C19272232 的 `NC`/`PGND`/`VAC` 不再整组隐藏 |
 | 可选中间产物 | 页面勾选保留 SchDoc/PcbDoc、生成单件 SchLib/PcbLib；保存到 `<outDir>\<元件名>\`；其他中间文件清理 | C25804 临时库验证；默认关闭时 out 为空 |
 | 常用路径 / 浏览 | outDir、schLib、pcbLib 三个路径都有常用下拉（保存到 state 目录 `ui-prefs.json`，关闭程序后仍保留；保存当前 / 删除）与 Windows 原生选择框；库文件可选已有或新建 | UI + `GET/POST /api/prefs` + `POST /api/pick-path` |
 | 工程在 E: | `E:\EDA2Altium` | — |
@@ -77,11 +79,13 @@
   （`R?`→`R??`、`U?`→`U??`、`CN?`→`CN??`，接口无前缀时回退 `U??`）；
   Comment = MPN 且 `Comment.IsHidden := True`；border 颜色 128（RGB 128,0,0）；
   Ellipse `IsSolid=False` / `AreaColor=0`；pin length 150 mil。
-- **封装绑定（v5，v8 修正）**：`AddSchImplementation` + `ModelName=<封装名>` +
+- **封装绑定（v5 / v8 修正 / v17 Any）**：`AddSchImplementation` + `ModelName=<封装名>` +
   `ModelType='PCBLIB'` + **`AddDataFileLink('<封装名>', '', 'PCBLib')`**。
-  位置必须为空字符串；**v8 起不再设置 `UseComponentLibrary=True`**（真实 Altium
-  SchLib 的 RECORD=45 不含该字段；设 True 会被当作 IntLib 模型，导致 PcbLib
-  封装无法解析）。
+  位置必须为空字符串，且 **v17 起不再设置 `DatafileLink[0].Location`**：RECORD=45
+  不写 `ModelDatafile0` 路径，对应 PCB Model 的 **Any** 库范围，按封装名在可用库中
+  查找，库路径变动后绑定仍有效。
+  **v8 起不再设置 `UseComponentLibrary=True`**（真实 Altium SchLib 的 RECORD=45
+  不含该字段；设 True 会被当作 IntLib 模型，导致 PcbLib 封装无法解析）。
 - **v6 Description / Value**：Description = EasyEDA `result.description`；生成的 `.pas`
   以 **GBK** 写出（`iconv-lite`），中文/Ω/± 原样进入 SchLib。Value = `c_para.Value`，
   有值时通过 `AddParameter` 新建并**可见**。
@@ -123,6 +127,18 @@
   PADCHECK 通过；临时 `_linktest`/`_reuse` 库已删除，`out` 为空。
 - **便携版**：`E:\EDA2Altium-exe\library\MyLib.*` 同为 v9，RECORD=45 的
   `ModelDatafile0=E:\EDA2Altium-exe\library\MyLib.PcbLib`。
+- **v17 Name 可见性 / Type 参数 / 封装绑定 Any**（`LCEDA2AD-v17-p150`）：
+  - Name 只在同元件内两个引脚本体端点重叠（≤10 mil）时隐藏后一个；同名不同位置
+    各自显示。Designator=Name、Name=`~` 仍隐藏。
+  - 预览页新增 Type 字段，有值则写入隐藏参数 `Type`。
+  - 不再写 `ModelDatafile0`，封装按名字在 Any 库范围解析；旧 v16 组件按版本标记重画。
+- **v18 Manufacturer / Datasheet 参数**（`LCEDA2AD-v18-p150`）：
+  - 新增隐藏参数 `Manufacturer`（制造商）与 `Datasheet`（数据手册 URL），名称与立创
+    官方 Altium 库一致；另写 `ComponentLink1Description` / `ComponentLink1URL`
+    参数对，使右键 References → Datasheet 成为可点击链接。
+  - Datasheet 自动来源：EasyEDA `c_para.link`（PDF）→ 立创商品页 `#myPdfIframe` /
+    `subjectOf.url`；没有则留空，可在预览页手填。
+  - 预览页新增 Manufacturer / Datasheet 输入框；旧 v17 组件按版本标记重画。
 - 临时验证库、验收日志等中间产物已清理；旧 v7/v8 SchLib 备份在
   `_backup\`，目标库与 `jobs\_lib-registry.json` 保留。
 

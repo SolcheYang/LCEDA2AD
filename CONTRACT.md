@@ -58,12 +58,17 @@
   模型缺该字段（旧 `component.json`）时回退 `U`。
 - 可选字段覆盖（预览页可编辑，扫描/解析数据层不会写入）——
   `description`（EasyEDA 描述，可直接改，空串=清空）、`designator`（完整位号文本，如 `R??`）、
-  `comment`（Comment 文本）、`designItemId`（Design Item ID，同时作为 SchLib 的 LibReference / 库内组件名）。
-  缺省时：`designator = <designatorPrefix>??`、`comment = designItemId = mpn`（mpn 为空时用 lcsc）。
-  `designator` / `designItemId` 为空串时回退默认值；`comment` / `description` 允许空串。
+  `comment`（Comment 文本）、`designItemId`（Design Item ID，同时作为 SchLib 的 LibReference / 库内组件名）、
+  `type`（手动输入的类型）、`manufacturer`（制造商）、`datasheet`（数据手册 URL）。
+  缺省时：`designator = <designatorPrefix>??`、`comment = designItemId = mpn`（mpn 为空时用 lcsc）、
+  `manufacturer` 取 EasyEDA `c_para.Manufacturer`、`datasheet` 取 EasyEDA/立创商品页的 PDF URL。
+  `designator` / `designItemId` 为空串时回退默认值；`comment` / `description` / `type` /
+  `manufacturer` / `datasheet` 允许空串（空 = 不写对应隐藏参数）。
   统一由 `app/lib/component-fields.mjs` 的 `schlibFields(model)` 计算，预览、SchDoc、SchLib、PcbLib 共用。
-- SchLib 组件固定写入一个隐藏参数 `立创编号`，值为 `lcsc`（C 编号）；它不属于上述四个可编辑字段，
+- SchLib 组件固定写入一个隐藏参数 `立创编号`，值为 `lcsc`（C 编号）；它不属于上述可编辑字段，
   也不影响符号几何与显示（`IsHidden=True`，可在 Altium 的 Parameters 面板和 BOM 中看到）。
+  v18 起另写隐藏参数 `Manufacturer`、`Datasheet`（URL），以及有 URL 时的
+  `ComponentLink1Description=Datasheet` / `ComponentLink1URL=<URL>`（Altium 的 References 超链接）。
 - `shape` ∈ {round,rect,octagonal}；`layer` ∈ {top,bottom,multi,top_overlay,bottom_overlay,top_paste,bottom_paste,top_solder,bottom_solder,board_outline,document,top_assembly,bottom_assembly,mechanical,component_shape,lead_shape,component_marking}；`hole` = 孔径 mm，0=SMD（通孔件 `layer:"multi"` 且 hole>0）。
   层名对应 EasyEDA 标准层：1 top / 2 bottom / 3 top_overlay / 4 bottom_overlay / 5 top_paste / 6 bottom_paste / 7 top_solder / 8 bottom_solder / 10 board_outline / 11 multi / 12 document / 13 top_assembly / 14 bottom_assembly / 15 mechanical / 99 component_shape / 100 lead_shape / 101 component_marking。
 - `rotation` = 焊盘旋转角（度，0–360）；`plated` 缺省为 `true`，`false` = 非金属化机械孔（NPTH，通常 `number:""`、`w=h=hole`）。EasyEDA 的 `HOLE` 记录归一化为这种 pad。
@@ -81,7 +86,8 @@
 - PcbDoc 中间文档（`buildPcbDoc`）暂不写 Region 记录；`regions[]` 在库阶段直接取自 EasyEDA 模型。
 - `symbol.texts` 为保留字段，当前恒为 `[]`（探测样本均无文本记录）。
 - 命名口径：`model.package` 取 EasyEDA 包名（如 `R0603`），搜索结果里的 `package` 取 LCSC 值（如 `0603`）；Altium 侧命名一律用 `model.package`。
-- `datasheet` 允许恒为空串；`pin.name` 为空时归一化为 `~`。
+- `datasheet` 可为空串（无可靠数据手册时）；v18 起优先取 EasyEDA `c_para.link` 的 PDF，
+  再由立创商品页补齐；`pin.name` 为空时归一化为 `~`。
 - 字符串一律 UTF-8；缺失字段可省略，但 `lcsc/pins/pads` 必有。
 
 ## 2. A 数据层 — `app/lib/fetch-component.mjs`
@@ -136,7 +142,8 @@ HTTP（仅 localhost，端口 43180，可用 PORT 覆盖）：
 - `GET /api/search?q=...` → `{ ok:true, candidates:[...] }`
 - `GET /api/preview?lcsc=C25804` → `{ ok:true, lcsc, mpn, package, value, description, fields, pinCount, padCount, symbolSvg, footprintSvg }`
   （把 ComponentModel 的符号/封装几何渲染成内联 SVG 供页面预览；只读、不落盘，结果缓存 10 分钟。
-  `fields = { description, designator, comment, designItemId }` 是生成 SchLib 时会写入的四个属性的默认值。
+  `fields = { description, designator, comment, designItemId, type, manufacturer, datasheet }`
+  是生成 SchLib 时会写入的字段默认值。
   参数必须是 C 编号；按名称搜索请先走 `/api/search`。）
 - `POST /api/check-duplicate` body `{ query, schLib, pcbLib, fields? }` → `{ ok:true, lcsc, hasDuplicate, pcbReuse, schlib, pcblib }`
   （生成前检查目标库是否已有同名元件。`schlib.inventory` 来自 SchLib 头部 `LibRefN=`，`matches` 命中
@@ -145,8 +152,8 @@ HTTP（仅 localhost，端口 43180，可用 PORT 覆盖）：
   `hasDuplicate` **只表示 SchLib 重复**（唯一需要用户确认的情况）；`pcbReuse` 表示 PcbLib 已有同名封装，
   管线会直接复用，不弹窗、不重画。）
 - `POST /api/build` body `{ query, outDir, schLib, pcbLib, keepDocs?, makePartLibs?, fields?, overwrite? }` → `{ ok:true, jobId }`（异步执行）
-  `fields` 可选，`{ description?, designator?, comment?, designItemId? }` 覆盖预览里的四个字段；
-  服务端只接受这四个键、单行化并限长（description 4000，其余 200），再以 `COMPONENT_FIELDS` JSON
+  `fields` 可选，`{ description?, designator?, comment?, designItemId?, type?, manufacturer?, datasheet? }`
+  覆盖预览里的字段；服务端只接受这些键、单行化并限长（description 4000，datasheet 1000，其余 200），再以 `COMPONENT_FIELDS` JSON
   环境变量传给管线。`overwrite:true`（用户在 SchLib 重复对话框选择「覆盖」）会以 `OVERWRITE=1` 传给管线，
   强制重画目标 SchLib 中已有的同名元件；缺省时保持幂等跳过。字段有实际变化或选择覆盖时，SchLib 脚本只删除
   同名元件（新/旧 Design Item ID、LCSC 三种候选）后重画，不重建整库；保存后管线校验头部，除同名元件和

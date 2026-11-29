@@ -883,3 +883,74 @@ DelphiScript 的常量/成员名在 Altium DLL 里有字符串符号，先查再
      TSSOP-30 = 30 pads / 31 个 Region 对象（另 30 个 cutout 轮廓画成 Track，
      共 128 tracks，其中 M6 4 段）/ 0 texts；两个封装的 solder 都是 2 mil。
    - 仍未做：导出件里的 Designator/Comment 两段 Text（目前 `texts=0`）。
+
+## 42. 2026-11-29 v17：Name 仅按位置重叠隐藏、Type 参数、封装绑定 Any
+
+42.1 需求（用户）：pin name 只有在空间位置/坐标重叠时才隐藏，仅 name 相同不隐藏；
+   原理图库 parameter 增加可手动输入的 type 一栏；SchLib 与封装的绑定不用具体地址，
+   而应是 Any。
+42.2 Name 可见性（`emit-script-lib.mjs` `buildSymbolBody`）：
+   - 旧规则（v16）把同名引脚整组隐藏，多个 `GND`/`NC`/`PGND` 即使分布在不同位置
+     也全部看不到名字。
+   - 新规则按 Altium 的实际绘制位置判断：Name 画在引脚**本体端点**（SchLib
+     `Pin.Location`，即 `bodyX/bodyY`）。遍历引脚时记录已经显示 Name 的端点；
+     当前引脚端点与任一已显示端点相距 ≤ `PIN_NAME_OVERLAP_MIL`（10 mil）时才隐藏，
+     即两个引脚叠在同一坐标、文字会叠画。同名不同位置的引脚各自显示。
+   - 保留：Name = Designator 时隐藏（同一文字出现两次）；Name = `~`（无名字）时
+     隐藏（此前会显示字面量 `~`）。
+42.3 Type 参数：
+   - `component-fields.mjs` 的 `FIELD_KEYS` / `schlibFields()` 增加 `type`（无默认值）；
+     预览页 `/api/preview` 的 `fields`、`/api/build` 的 `fields`、
+     `COMPONENT_FIELDS` 环境变量自动带出；字段变化仍走 v1.1.4 的同名组件重建路径。
+   - `buildSymbolBody` 在 `立创编号` 之后、同列向下 20 mil 追加
+     `AddParameter(Target, 'Type', <值>, True, ...)`（隐藏，Parameters 面板/BOM
+     可见）；为空不生成。
+42.4 封装绑定 Any：
+   - 删除 `Impl.DatafileLink[0].Location := '%%PCBLIB%%'`（v9 引入）。保留
+     `AddDataFileLink('<封装>', '', 'PCBLib')`，RECORD=45 只有
+     `ModelName / ModelType=PCBLIB / DatafileCount=1 / ModelDatafileEntity0 /
+     ModelDatafileKind0 / IsCurrent=T`，不再有 `ModelDatafile0=<绝对路径>`；
+     对应 PCB Model 对话框的 **Any** 库范围（按名字在可用库中解析封装）。
+   - AD24 UI 在 Any 下写入同样的 datafile 组、且不带 `ModelDatafile0` 路径
+     （embedded-society/altium-designer-mcp `SCHLIB_FORMAT.md`：`ModelDatafile0`
+     是可选路径；name-only + `DatafileCount=0` 才是 “model not found”）。
+42.5 版本：SchLib 标记 `LCEDA2AD-v17-p150`（PcbLib 保持 v14）；旧 v16 组件按标记
+   自动删除同名项后重画。
+42.6 离线校验：合成模型（同名不同 y / 同坐标叠放 / Name=Designator / Name=`~`）
+   生成 `AddPin(..., True/False)` 符合预期；`job.pas` 含
+   `AddParameter(Target, 'Type', ...)`、不含 `DatafileLink[0].Location`；
+   `validatePas` 通过（注意 `//` 注释里的撇号会被 stripNonCode 当成字符串开头，
+   已改写）。
+
+## 43. 2026-11-29 v18：Manufacturer / Datasheet 参数（Datasheet 为超链接）
+
+43.1 需求（用户）：PARAMETER 再加入 Manufacturer 和 Datasheet，Datasheet 需要是超链接。
+43.2 真实 Altium 库对照（只读 `D:\temp\HY4735A-…\AutoFocus.SchLib` 的组件 Data 流）：
+   - 立创/官方库用普通参数记录：
+     `RECORD=41|...|IsHidden=T|Text=Texas Instruments|Name=Manufacturer`；
+     `RECORD=41|...|IsHidden=T|Text=https://www.ti.com.cn/…/drv8462.pdf|Name=Datasheet`。
+   - 没有 `ParamType` 特例（SDK 的 `TParameterType` 只有 String/Boolean/Integer/Float），
+     因此既照抄 `Name=Datasheet` 约定，又补 Altium 文档化的
+     `ComponentLink1Description` / `ComponentLink1URL` 参数对。
+43.3 数据来源：
+   - `parse.mjs`：`head.c_para.link` 只在指向 `…pdf` 时作为 `model.datasheet`（C25804
+     为 Mouser PDF）；指向 `item.szlcsc.com` 的页面链接不算。
+   - `fetch-component.mjs`：description 为空或 datasheet 为空时抓一次立创商品页，
+     从 `#myPdfIframe` 的 `src`（去掉 `#page=…`）或 schema.org `subjectOf.url`
+     取 PDF；原先的 `lcscParamDescription` 合并为 `lcscItemDetails`，一次抓取同时
+     得到描述与数据手册。
+   - `component-fields.mjs`：新增 `manufacturer` / `datasheet` 字段；
+     `normalizeDatasheetUrl` 给手输的域名补 `https://`，`file:`/本地路径不动。
+43.4 发射器：在 `Type` 之后按 20 mil 间隔追加
+   `AddParameter(Target, 'Manufacturer', …, True, …)` 与
+   `AddParameter(Target, 'Datasheet', '<URL>', True, …)`；有 URL 时再追加
+   `ComponentLink1Description='Datasheet'` / `ComponentLink1URL=<URL>`
+   （Altium 文档化的 References 超链接机制）；留空不生成。
+   注意 SDK 的 `ISch_Parameter` 没有 URL 类型/超链接属性
+   （`TParameterType` 仅 String/Boolean/Integer/Float），链接是参数名约定 +
+   ComponentLink 参数对实现的。
+43.5 版本：SchLib 标记 `LCEDA2AD-v18-p150`（PcbLib v14）；旧 v17 组件自动重画。
+43.6 离线校验：`schlibFields` / `sanitizeFieldOverrides` 含 7 个字段；
+   Datasheet 域名补全与 PDF/本地路径判定符合预期；生成的 job.pas 含
+   Manufacturer / Datasheet / ComponentLink1Description / ComponentLink1URL
+   四条参数；`validatePas` 通过。

@@ -87,8 +87,9 @@ Begin
     Pin.OwnerPartId := 1;
     Pin.OwnerPartDisplayMode := 0;
     { Visibility is decided by the emitter: hidden when the name equals the
-      designator (same text twice) and when several pins share a name (all of
-      them hide it, because duplicate names paint overlapping text). }
+      designator (same text twice), and when another visible pin sits at the
+      same body-end coordinates so the name text would be painted twice. Pins
+      that merely share a name at different positions keep their name. }
     Pin.ShowName := PShowName;
     Target.AddSchObject(Pin);
 End;
@@ -243,17 +244,13 @@ Begin
           for a standalone PcbLib; setting it True marks the model as a
           component-library (IntLib) model and the footprint does not resolve. }
         W('BS impl-datalink');
-        // Attach the PCBLib datafile link with an empty location (passing a path
-        // directly to AddDataFileLink wedges AD26), and point the link at the
-        // target PcbLib chosen in the UI. This writes ModelDatafileLocation0.
+        // Attach the PCBLib datafile link with an empty location. Leaving the
+        // location empty is the scripted form of the PCB Model dialog Any
+        // library scope: the footprint is resolved by ModelName in whatever
+        // library is available, with no absolute PcbLib path. Passing a path to
+        // AddDataFileLink itself wedges AD26, so do not set Location at all.
         Impl.AddDataFileLink('%%PACKAGE%%', '', 'PCBLib');
         W('BS impl-datalink-done');
-        W('BS impl-datalink-location');
-        If Impl.DatafileLinkCount > 0 Then
-        Begin
-            Impl.DatafileLink[0].Location := '%%PCBLIB%%';
-            W('BS impl-datalink-location-set');
-        End;
         W('BS impl-done');
     End;
 End;
