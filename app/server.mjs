@@ -165,7 +165,7 @@ function positiveInt(value) {
 
 const PORT = positiveInt(cliFlagValue('--port')) ?? positiveInt(process.env.PORT) ?? 43180;
 const OPEN_BROWSER = process.argv.includes('--open');
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 const STARTED_AT = new Date().toISOString();
 
 // 更新检查：比对远端 origin 的版本 tag 与本地当前 tag；结果缓存 10 分钟。
@@ -1072,6 +1072,7 @@ async function apiPreview(url, res) {
       value: model.value || '',
       description: model.description || '',
       fields: schlibFields(model),
+      partCount: Math.max(1, Math.round(Number(model.symbol && model.symbol.partCount) || 1)),
       pinCount: Array.isArray(model.symbol && model.symbol.pins) ? model.symbol.pins.length : 0,
       padCount: Array.isArray(model.footprint && model.footprint.pads) ? model.footprint.pads.length : 0,
       symbolSvg: renderSymbolSvg(model),
@@ -1080,7 +1081,7 @@ async function apiPreview(url, res) {
     previewCacheSet(lcsc, payload);
     console.log('[preview] ' + lcsc + ' 符号 ' + (payload.symbolSvg ? '✓' : '—') +
       ' 封装 ' + (payload.footprintSvg ? '✓' : '—') +
-      '（引脚 ' + payload.pinCount + ' / 焊盘 ' + payload.padCount + '）');
+      '（部件 ' + payload.partCount + ' / 引脚 ' + payload.pinCount + ' / 焊盘 ' + payload.padCount + '）');
     return sendJson(res, payload);
   } catch (err) {
     const error = readableError(err);

@@ -366,6 +366,22 @@ jobs\_lib-registry.json            内部版本登记表
   - 预览页「元件字段」新增 Manufacturer 与 Datasheet 两个可编辑输入框；留空则不生成
     对应参数。
   - SchLib 版本标记升到 `LCEDA2AD-v18`（PcbLib 保持 `v14`），旧版同名组件自动替换重画。
+- **v19 SchLib 多子模块 → Altium 多部件组件**（`LCEDA2AD-v19-p150`）：
+  - EasyEDA 返回 `result.subparts` 时（如 LM358 双运放、LM324 四运放），每个子模块
+    写成一个 **Altium Part**，SchLib 组件的 `PartCount` = 子模块数；放置到原理图后
+    可用 `U1A` / `U1B` … 或 Part 切换选择各单元。
+  - 每个子模块的引脚和图形带 `OwnerPartId`（1..N）。子模块按 EasyEDA
+    `c_para.subpart_no` 排序；主文档（`result.dataStr`）在多子件时不再作为符号参与
+    绘制，避免把某个子模块重复画一遍或把所有单元叠在一起。
+  - 中间 SchDoc 同步写 `PARTCOUNT=N` 与逐记录的 `OWNERPARTID`；回读校验部件数与
+    引脚数一致。单部件元件仍输出 `PARTCOUNT=1`，行为与 v18 相同。
+  - Pin Name 的重叠隐藏判定改为**按部件独立计算**：不同单元画布上相同坐标的引脚
+    不再互相隐藏 Name。
+  - 多部件且有 Value 时，每个部件各写一个可见 `Value` 参数，位置取该部件自己的
+    右下角；`立创编号` / `Type` / `Manufacturer` / `Datasheet` 等隐藏参数保持
+    共享（`OwnerPartId=-1`）。
+  - 预览符号图把各部件从左到右分栏显示并标注 `Part 1..N`，不再叠加。
+  - SchLib 版本标记升到 `LCEDA2AD-v19`（PcbLib 保持 `v14`），旧版同名组件自动替换重画。
 - **直写目标库**：目标 `pcblib` / `schlib` 两阶段始终执行；`pcblib_part` /
   `schlib_part` 仅在勾选「生成单件库」时执行，写入 `<outDir>\<元件名>\`。
 - **可选中间产物**：UI 勾选 `KEEP_DOCS` / `MAKE_PART_LIBS` 控制是否保留
@@ -383,6 +399,9 @@ jobs\_lib-registry.json            内部版本登记表
 - 符号重建**引脚、矩形、椭圆、圆弧、折线、闭合多边形**（EasyEDA 的 `PT`/`PG` 都按
   闭合多边形处理）。椭圆弧按 10° 采样成折线；符号文本框（`T`）仍未重建（探测样本
   未出现该记录）。未知的模型图形会记入日志的 `skippedShapes=N`。
+- **多子模块元件**（EasyEDA `result.subparts`，如 LM358 / LM324）生成一个含多个
+  Part 的 SchLib 组件：每个子模块一个 Part（v19 起），原理图中用 U1A/U1B… 选择单元；
+  预览符号图按 Part 分栏显示。
 - 符号参数（SchDoc 的 `RECORD=41`，如 SupplierPart、Datasheet）没有重建；
   库组件保留 LibReference、描述、Designator、引脚和图形。SchLib 组件固定注入一个
   隐藏的 `立创编号` 参数（值 = LCSC 编号，v15 起）；v17 起还会把界面手动输入的

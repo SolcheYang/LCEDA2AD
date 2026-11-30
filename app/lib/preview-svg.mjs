@@ -145,16 +145,8 @@ function symbolShapeSvg(shape) {
   }
 }
 
-/**
- * @param {object} model CONTRACT §1 ComponentModel
- * @returns {string} SVG 字符串；模型没有符号数据时返回 ''
- */
-export function renderSymbolSvg(model) {
-  const sym = model && typeof model === 'object' && model.symbol ? model.symbol : {};
-  const pins = Array.isArray(sym.pins) ? sym.pins : [];
-  const shapes = Array.isArray(sym.shapes) ? sym.shapes : [];
-  if (pins.length === 0 && shapes.length === 0) return '';
-
+/** 一个部件（引脚 + 图形）在模型坐标里的包围盒。 */
+function unitBounds(pins, shapes) {
   const b = bounds();
   for (const shape of shapes) {
     if (!shape || typeof shape !== 'object') continue;
@@ -187,20 +179,19 @@ export function renderSymbolSvg(model) {
     b.add(endX, endY);
     pinLines.push({ pin, tipX, tipY, endX, endY, dx, dy, length });
   }
-  if (!b.valid()) return '';
+  return { b, pinLines };
+}
 
-  const vp = viewport(b, 20);
-  const fs = vp.extent / 26;
-  const showNames = pins.some((pin) => pin && pin.name && pin.name !== pin.number && pin.name !== '~');
+/** 一个部件的 SVG 内容（不含外层 <svg>）。字号按该部件自身尺寸换算。 */
+function unitMarkup(pinLines, shapes, fs) {
+  const showNames = pinLines.some(({ pin }) => pin && pin.name && pin.name !== pin.number && pin.name !== '~');
   const parts = [];
-
   for (const shape of shapes) {
     const svg = symbolShapeSvg(shape);
     if (svg) parts.push(svg);
   }
-
   for (const line of pinLines) {
-    const { pin, tipX, tipY, endX, endY, dx, dy, length } = line;
+    const { pin, tipX, tipY, endX, endY, dx, dy } = line;
     parts.push(`<line x1="${fmt(tipX)}" y1="${fmt(-tipY)}" x2="${fmt(endX)}" y2="${fmt(-endY)}"`
       + ` stroke="${PIN_COLOR}" stroke-width="${SYMBOL_STROKE}" vector-effect="non-scaling-stroke"/>`);
 
@@ -233,9 +224,72 @@ export function renderSymbolSvg(model) {
         + ` text-anchor="${anchor}" dominant-baseline="middle">${esc(pin.name)}</text>`);
     }
   }
+  return parts.join('');
+}
 
-  const label = ((model && model.lcsc) || '') + ' 符号';
-  return svgOpen(vp, label) + parts.join('') + '</svg>';
+/**
+ * @param {object} model CONTRACT §1 ComponentModel
+ * @returns {string} SVG 字符串；模型没有符号数据时返回 ''
+ */
+export function renderSymbolSvg(model) {
+  const sym = model && typeof model === 'object' && model.symbol ? model.symbol : {};
+  const pins = Array.isArray(sym.pins) ? sym.pins : [];
+  const shapes = Array.isArray(sym.shapes) ? sym.shapes : [];
+  if (pins.length === 0 && shapes.length === 0) return '';
+
+  const partOf = (item) => Math.max(1, Math.round(Number(item && item.part) || 1));
+  const partCount = Math.max(1, Math.round(Number(sym.partCount) || 1),
+    ...pins.map(partOf), ...shapes.map(partOf));
+  const units = [];
+  for (let part = 1; part <= partCount; part += 1) {
+    const unitPins = pins.filter((pin) => partOf(pin) === part);
+    const unitShapes = shapes.filter((shape) => partOf(shape) === part);
+    const { b, pinLines } = unitBounds(unitPins, unitShapes);
+    units.push({ b, pinLines, shapes: unitShapes });
+  }
+
+  const title = ((model && model.lcsc) || '') + ' 符号'
+    + (partCount > 1 ? '（' + partCount + ' 部件）' : '');
+
+  if (partCount === 1) {
+    const unit = units[0];
+    if (!unit.b.valid()) return '';
+    const vp = viewport(unit.b, 20);
+    const fs = vp.extent / 26;
+    return svgOpen(vp, title) + unitMarkup(unit.pinLines, unit.shapes, fs) + '</svg>';
+  }
+
+  // 多部件：每个部件按自己的包围盒从左到右排开，上方标注 Part N。
+  // Altium 里各部件的坐标是相互独立的画布，预览也按同一语义分栏显示。
+  const drawable = units.filter((unit) => unit.b.valid());
+  if (!drawable.length) return '';
+  const maxW = Math.max(...drawable.map((unit) => unit.b.maxX - unit.b.minX), 1);
+  const maxH = Math.max(...drawable.map((unit) => unit.b.maxY - unit.b.minY), 1);
+  const gap = Math.max(maxW, maxH) * 0.18;
+  const labelBand = maxH * 0.16;
+  let cursor = 0;
+  const groups = [];
+  for (const unit of drawable) {
+    const w = unit.b.maxX - unit.b.minX;
+    const h = unit.b.maxY - unit.b.minY;
+    const fs = Math.max(w, h) / 26;
+    const dx = cursor - unit.b.minX;
+    // SVG y 向下：把该部件模型里的最高点（maxY）对齐到 labelBand。
+    const dy = labelBand + unit.b.maxY;
+    groups.push(`<g transform="translate(${fmt(dx)} ${fmt(dy)})">`
+      + unitMarkup(unit.pinLines, unit.shapes, fs) + '</g>');
+    const partNo = units.indexOf(unit) + 1;
+    groups.push(`<text x="${fmt(cursor + w / 2)}" y="${fmt(labelBand * 0.62)}"`
+      + ` font-size="${fmt(Math.min(labelBand * 0.7, maxW * 0.08))}"`
+      + ` font-family="ui-monospace, Consolas, monospace" fill="${PIN_TEXT}"`
+      + ` text-anchor="middle" dominant-baseline="middle">Part ${partNo}</text>`);
+    cursor += w + gap;
+  }
+  const totalW = Math.max(cursor - gap, 20);
+  const totalH = labelBand + maxH;
+  const pad = Math.max(totalW, totalH) * 0.04;
+  const vp = { x: -pad, y: -pad, w: totalW + pad * 2, h: totalH + pad * 2 };
+  return svgOpen(vp, title) + groups.join('') + '</svg>';
 }
 
 /* ───────────────────────────── 封装（PcbLib） ───────────────────────────── */

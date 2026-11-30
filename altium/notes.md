@@ -954,3 +954,47 @@ DelphiScript 的常量/成员名在 Altium DLL 里有字符串符号，先查再
    Datasheet 域名补全与 PDF/本地路径判定符合预期；生成的 job.pas 含
    Manufacturer / Datasheet / ComponentLink1Description / ComponentLink1URL
    四条参数；`validatePas` 通过。
+
+## 44. 2026-11-30 v19：多子模块 → Altium 多部件组件（PartCount / OwnerPartId）
+
+44.1 需求（用户）：原理图有多个子模块时，SchLib 里应生成 component part，每个子模块
+   一个。
+44.2 数据侧：EasyEDA 多单元元件把真正的符号放在 `result.subparts[]`，每个文档
+   `head.c_para.subpart_no` 为 1 起的单元号；`result.dataStr` 在 LM358 上只是某单元的
+   旧副本（docType=2），NE5532 上为空容器。旧 `splitDocs` 把主文档和所有子件一起
+   合并，导致单元重复/叠加。现在：
+   - 有 `subparts` 且其中有图形记录时，只取子件文档，按 `subpart_no` 排序；
+   - `buildComponentModel` 给每个 pin/shape 打 `part`（1 起），`symbol.partCount=N`；
+   - `parseSchDoc` 读回 `PARTCOUNT` 与每条记录的 `OWNERPARTID`（含 `part`）。
+44.3 SchLib API（本机 AD 26.7.1 实测，探针脚本见 `_probe` 临时目录，未入库）：
+   - `ISch_Component.PartCount` 可直接赋值（新组件读回 0）；
+   - `ISch_Component.CurrentPartID` 可赋值；新建后设为 1；
+   - `ISch_Pin` / 图形对象的 `OwnerPartId` 可写，按 1..N 分配；
+   - 保存后的 OLE Data 中 `PartCount` **包含 part 0**：API `PartCount=2` 写成
+     `PartCount=3`（真实多部件库 PGL12GFBG：7 个单元 ⇒ OLE PartCount=8）；
+     Altium 读回 API `PartCount=2`，所以代码按“真实单元数”赋值即可；
+   - 引脚数据在 SchLib Data 的二进制段里，普通文本正则看不到 `RECORD=2`；验证必须
+     用 Altium 脚本迭代 SchLib 读 `OwnerPartId`，不能只做字节扫描。
+44.4 发射器/模板：
+   - `template-script.pas` 新增 `SetComponentParts(Target, N)`（N>1 时写
+     `PartCount`、`CurrentPartID`），在 `BuildSymbol` 开头、任何图元之前调用；
+   - `AddPin` / `AddRect` / `AddLine` / `AddEllipse` / `AddArc` 增加 `PPartId` 参数并写
+     `OwnerPartId`；`AddParameter` 增加 `PPartId`（0 = 保持共享 `-1`）；
+   - 多部件 Value 按部件各写一份（位置取该部件包围盒右下角），其余隐藏参数共享；
+   - Pin Name 重叠隐藏改为按 Part 独立判定；
+   - `altium-doc-writer` / `doc-parse` 写读 `PARTCOUNT`、`OWNERPARTID`；
+     `run-stages` 增加部件数自检（SchDoc 回读必须等于模型 partCount）；
+   - 预览 `renderSymbolSvg` 多部件时按 Part 分栏（Part 1..N 标签），不再叠加。
+44.5 版本：SchLib 标记 `LCEDA2AD-v19-p150`（PcbLib 保持 v14）；旧 v18 同名组件自动
+   替换重画。
+44.6 真机验收（Altium 26.7.1，复用同一实例）：
+   - C351426 LM358（2 部分，10 引脚）：`RESULT: PASS`；读回 `PartCount=2`，
+     part 1 = 引脚 7/5/6/4/8（EasyEDA 子件 1），part 2 = 1/2/3/4/8；
+   - C55807312 LM324（4 部分，14 引脚）：`RESULT: PASS`；读回 `PartCount=4`，
+     单元 1/2/3/4 的 OwnerPartId 分别为 1/2/3/4；
+   - C25804（单部件）回归：`RESULT: PASS`，无 `SetComponentParts` 调用。
+44.7 排查记录：首轮真机跑 schlib 时 Altium 写 `job.log` 撞上 Node 轮询读取，弹出
+   `EFCreateError … job.log 另一个程序正在使用` 模态框，脚本卡死并占用脚本引擎
+   （之后每次启动都报 “Another script executing now”），只能重启 Altium。该锁竞争
+   与多部件改动无关；后续同一实例连续 3 个作业均正常。失败时 Altium 会截图到
+   `jobs\<C>-<stage>\altium-dialog-0.png`，比空正文更利于定位。

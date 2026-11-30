@@ -607,13 +607,41 @@ function docTypeOf(doc) {
   return hasPad && !hasPin ? "4" : "";
 }
 
+/**
+ * Separate the payload's documents into symbol units and the footprint.
+ *
+ * A multi-unit part (LM358, TL072, …) keeps the primary `dataStr` empty or as an
+ * old duplicate of one unit; the real units are the `subparts` array, each with
+ * `head.c_para.subpart_no` (1-based). Merging the primary document too would
+ * duplicate a unit and paint every unit on top of the others, so when subparts
+ * carry geometry they are the only symbol documents, ordered by `subpart_no`.
+ */
 function splitDocs(result) {
-  const unitDocs = [];
-  let footprintDoc = docOf(result.packageDetail);
-  const candidates = [docOf(result)];
+  const primaryDoc = docOf(result);
+  const subparts = [];
   if (Array.isArray(result.subparts)) {
-    for (const subpart of result.subparts) candidates.push(docOf(subpart));
+    result.subparts.forEach((subpart, index) => {
+      const doc = docOf(subpart);
+      if (!doc) return;
+      const declared = Number(doc?.head?.c_para?.subpart_no);
+      subparts.push({
+        doc,
+        order: Number.isFinite(declared) && declared > 0 ? declared : index + 1,
+        index,
+      });
+    });
   }
+  subparts.sort((a, b) => a.order - b.order || a.index - b.index);
+  const subpartDocs = subparts.map((subpart) => subpart.doc);
+  // Some payloads list placeholder documents with no records; in that case the
+  // primary document is still the unit we can draw.
+  const subpartsHaveGeometry = subpartDocs.some((doc) => shapeRecords(doc).length > 0);
+  const candidates = subparts.length && subpartsHaveGeometry
+    ? subpartDocs
+    : [primaryDoc, ...subpartDocs].filter(Boolean);
+
+  let footprintDoc = docOf(result.packageDetail);
+  const unitDocs = [];
   for (const doc of candidates) {
     if (!doc) continue;
     if (docTypeOf(doc) === "4") {
@@ -623,7 +651,7 @@ function splitDocs(result) {
     }
     unitDocs.push(doc);
   }
-  return { unitDocs, footprintDoc };
+  return { unitDocs, footprintDoc, metaDocs: [primaryDoc, ...subpartDocs].filter(Boolean) };
 }
 
 function firstCpara(docs) {
@@ -686,16 +714,19 @@ export function buildComponentModel(raw, lcscHint = "") {
   if (!result || typeof result !== "object") {
     throw new Error(`payload has no result (${lcscHint || "unknown part"})`);
   }
-  const { unitDocs, footprintDoc } = splitDocs(result);
+  const { unitDocs, footprintDoc, metaDocs } = splitDocs(result);
   const pins = [];
   const shapes = [];
-  for (const doc of unitDocs) {
+  unitDocs.forEach((doc, index) => {
+    const part = index + 1;
     const parsed = parseSymbolDoc(doc);
-    pins.push(...parsed.pins);
-    shapes.push(...parsed.shapes);
-  }
+    // `part` is 1-based and matches Altium's OwnerPartId / PartCount. Pins and
+    // shapes of one EasyEDA sub-document always belong to the same part.
+    for (const pin of parsed.pins) pins.push({ ...pin, part });
+    for (const shape of parsed.shapes) shapes.push({ ...shape, part });
+  });
   const footprint = parseFootprintDoc(footprintDoc);
-  const cpara = firstCpara([...unitDocs, footprintDoc]);
+  const cpara = firstCpara([...metaDocs, footprintDoc]);
   const lcsc = String(result.lcsc?.number || cpara["Supplier Part"] || lcscHint || "").trim();
   return {
     lcsc,
@@ -708,10 +739,18 @@ export function buildComponentModel(raw, lcscHint = "") {
     value: String(cpara.Value || cpara.value || "").trim(),
     // A direct PDF link when EasyEDA carries one; the LCSC item page supplies
     // the rest (fetch-component.mjs), and the UI can always be edited by hand.
-    datasheet: datasheetOf([...unitDocs, footprintDoc]),
+    datasheet: datasheetOf([...metaDocs, footprintDoc]),
     // LCEDA's designator prefix ("R", "U", "C"…); the SchLib designator is PREFIX + "??".
     designatorPrefix: designatorPrefixOf(cpara),
-    symbol: { pins, shapes, texts: [] },
+    symbol: {
+      // One Altium part per EasyEDA sub-document. Single-unit parts are still
+      // partCount=1 with every primitive tagged part=1, so consumers never have
+      // to special-case the old two-field shape.
+      partCount: Math.max(1, unitDocs.length),
+      pins,
+      shapes,
+      texts: [],
+    },
     footprint,
   };
 }

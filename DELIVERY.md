@@ -27,6 +27,7 @@
 | SchLib 字段预览与修改 | 预览页显示并可编辑 Description / Designator / Comment / Design Item ID / Type / Manufacturer / Datasheet（`/api/preview` 返回 `fields`，`/api/build` 接收 `fields`，管线以 `COMPONENT_FIELDS` 传入）；预览与 SchLib 发射器共用同一套默认值 | `app/lib/component-fields.mjs`；`schlibFields()` 在预览、文档与库发射器中共用 |
 | SchLib Type 参数 | 界面手动输入的 Type 有值时，以隐藏参数 `Type` 写入组件（Parameters 面板/BOM 可见，不上符号）；留空不生成 | 生成的 `job.pas` 含 `AddParameter(Target, 'Type', '<值>', True, ...)` |
 | SchLib Manufacturer / Datasheet 参数 | Manufacturer 取元件 `c_para.Manufacturer`；Datasheet 取 EasyEDA `c_para.link` 的 PDF 或立创商品页数据手册 PDF；两者都以隐藏参数写入（`Name=Manufacturer` / `Name=Datasheet`），与立创官方 Altium 库一致。另写 `ComponentLink1Description=Datasheet` + `ComponentLink1URL=<URL>`，放置后右键 References → Datasheet 可打开 PDF；手工输入域名会自动补 `https://`；留空不生成 | 生成的 `job.pas` 含 `AddParameter(Target, 'Manufacturer', ...)` / `'Datasheet'` / `'ComponentLink1Description'` / `'ComponentLink1URL'` |
+| 多子模块元件 | EasyEDA `result.subparts` 的每个子模块生成 SchLib 的一个 Part（`PartCount=N`，引脚/图形 `OwnerPartId` 1..N）；原理图放置后可用 U1A/U1B… 选择单元。预览按 Part 分栏显示 | LM358 C351426（2 部分）与 LM324 C55807312（4 部分）真机 `RESULT: PASS`；Altium 读回 PartCount=2/4，各单元引脚 OwnerPartId 正确 |
 | Pin Name / Value 位置 | Designator=Name 时隐藏 Name；Value 放符号右下角、右下对齐、只显示值 | C25804 引脚 1/2 已验证；C92116 的 Name 与 Designator 不同，保持可见 |
 | Name 仅在位置重叠时隐藏 | 只有同一元件里两个引脚的**本体端点坐标重叠**（相距 ≤10 mil）时，后一个的 Name 才隐藏；同名但位置不同的引脚各自显示 Name。Name=`~` 也隐藏（v17 起） | 发射器按坐标判定并计算 `PShowName`；C19272232 的 `NC`/`PGND`/`VAC` 不再整组隐藏 |
 | 可选中间产物 | 页面勾选保留 SchDoc/PcbDoc、生成单件 SchLib/PcbLib；保存到 `<outDir>\<元件名>\`；其他中间文件清理 | C25804 临时库验证；默认关闭时 out 为空 |
@@ -139,6 +140,12 @@
   - Datasheet 自动来源：EasyEDA `c_para.link`（PDF）→ 立创商品页 `#myPdfIframe` /
     `subjectOf.url`；没有则留空，可在预览页手填。
   - 预览页新增 Manufacturer / Datasheet 输入框；旧 v17 组件按版本标记重画。
+- **v19 多子模块 → Altium 多部件**（`LCEDA2AD-v19-p150`）：
+  - EasyEDA `result.subparts` 的每个子模块写成 SchLib 的一个 Part（`PartCount=N`、
+    图元 `OwnerPartId=1..N`）；LM358（2 部分）与 LM324（4 部分）真机验证通过，
+    读回 PartCount 正确、各单元引脚 OwnerPartId 正确。
+  - 中间 SchDoc 写 `PARTCOUNT` / `OWNERPARTID`；预览符号图按 Part 分栏显示。
+  - 旧 v18 同名组件按版本标记自动替换重画。
 - 临时验证库、验收日志等中间产物已清理；旧 v7/v8 SchLib 备份在
   `_backup\`，目标库与 `jobs\_lib-registry.json` 保留。
 

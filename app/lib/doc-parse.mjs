@@ -7,12 +7,12 @@
 //
 // parseSchDoc(buffer) -> {
 //   libReference, partCount, description,
-//   pins:   [{ number, name, x, y, length, orient, electrical }],   // mil, lib-relative
-//   shapes: [{ kind:'rect', x1,y1,x2,y2 }
-//          | { kind:'ellipse', x,y,rx,ry }
-//          | { kind:'arc', x,y,r,start,end }
-//          | { kind:'polyline', points:[[x,y],…] }
-//          | { kind:'polygon',  points:[[x,y],…] }],             // mil, lib-relative
+//   pins:   [{ number, name, x, y, length, orient, electrical, part }],   // mil, lib-relative
+//   shapes: [{ kind:'rect', x1,y1,x2,y2, part }
+//          | { kind:'ellipse', x,y,rx,ry, part }
+//          | { kind:'arc', x,y,r,start,end, part }
+//          | { kind:'polyline', points:[[x,y],…], part }
+//          | { kind:'polygon',  points:[[x,y],…], part }],            // mil, lib-relative
 //   stats:  { pins, rects, ellipses, arcs, polylines, polygons }
 // }
 // Record ids (verified against EasyEDA Altium exports): 6=polyline, 8=ellipse,
@@ -121,6 +121,7 @@ export function parseSchDoc(input) {
         outwardOrient: outward * 90,
         electrical: SCH_ELECTRICAL[num(r.ELECTRICAL, 4)] || 'unspecified',
         ownerPartId: num(r.OWNERPARTID, 1),
+        part: Math.max(1, Math.round(num(r.OWNERPARTID, 1))),
       });
     } else if (r.RECORD === '10') {
       shapes.push({
@@ -130,6 +131,7 @@ export function parseSchDoc(input) {
         x2: (num(r['CORNER.X']) - oxRaw) * SCH_MIL_PER_UNIT,
         y2: (num(r['CORNER.Y']) - oyRaw) * SCH_MIL_PER_UNIT,
         lineWidth: num(r.LINEWIDTH, 1),
+        part: Math.max(1, Math.round(num(r.OWNERPARTID, 1))),
       });
     } else if (r.RECORD === '6') {
       // Polyline / closed polygon: LOCATIONCOUNT + X1,Y1 … Xn,Yn.
@@ -147,7 +149,12 @@ export function parseSchDoc(input) {
         const last = points[points.length - 1];
         const closed = points.length >= 4 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.01;
         if (closed) points.pop(); // the emitter closes polygons itself
-        shapes.push({ kind: closed ? 'polygon' : 'polyline', points, lineWidth: num(r.LINEWIDTH, 1) });
+        shapes.push({
+          kind: closed ? 'polygon' : 'polyline',
+          points,
+          lineWidth: num(r.LINEWIDTH, 1),
+          part: Math.max(1, Math.round(num(r.OWNERPARTID, 1))),
+        });
       }
     } else if (r.RECORD === '8') {
       // Record 8 is an ellipse; record 12 is an arc.
@@ -158,6 +165,7 @@ export function parseSchDoc(input) {
         rx: schNum(r, 'RADIUS') * SCH_MIL_PER_UNIT,
         ry: schNum(r, 'SECONDARYRADIUS') * SCH_MIL_PER_UNIT,
         lineWidth: num(r.LINEWIDTH, 1),
+        part: Math.max(1, Math.round(num(r.OWNERPARTID, 1))),
       });
     } else if (r.RECORD === '12') {
       const radius = schNum(r, 'RADIUS') || schNum(r, 'SECONDARYRADIUS');
@@ -169,6 +177,7 @@ export function parseSchDoc(input) {
         start: num(r.STARTANGLE, 0),
         end: num(r.ENDANGLE, 360),
         lineWidth: num(r.LINEWIDTH, 1),
+        part: Math.max(1, Math.round(num(r.OWNERPARTID, 1))),
       });
     }
   }
@@ -176,7 +185,7 @@ export function parseSchDoc(input) {
   const countKind = (kind) => shapes.filter((s) => s.kind === kind).length;
   return {
     libReference: String(comp.LIBREFERENCE || ''),
-    partCount: num(comp.PARTCOUNT, 1),
+    partCount: Math.max(1, Math.round(num(comp.PARTCOUNT, 1))),
     location: { x: ox, y: oy },
     pins,
     shapes,

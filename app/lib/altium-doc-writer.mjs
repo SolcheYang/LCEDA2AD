@@ -97,8 +97,15 @@ function readTemplate(file, fallback) {
 export function buildSchDoc(model) {
   const ox = SCH_ORIGIN.x;
   const oy = SCH_ORIGIN.y;
-  const pins = (model.symbol && model.symbol.pins) || [];
-  const shapes = (model.symbol && model.symbol.shapes) || [];
+  const sym = (model && model.symbol) || {};
+  const pins = sym.pins || [];
+  const shapes = sym.shapes || [];
+  // Multi-unit parts: every primitive carries OWNERPARTID, and the component
+  // record carries PARTCOUNT. Part numbers are 1-based; a missing `part` means
+  // the primitive belongs to part 1 (single-unit symbols written by old models).
+  const partOf = (item) => Math.max(1, Math.round(Number(item && item.part) || 1));
+  const partCount = Math.max(1, Math.round(Number(sym.partCount) || 1),
+    ...pins.map(partOf), ...shapes.map(partOf));
   const fields = schlibFields(model);
   const recs = [];
   let skippedShapes = 0;
@@ -109,7 +116,7 @@ export function buildSchDoc(model) {
   recs.push(sheet);
 
   recs.push('|RECORD=1|LIBREFERENCE=' + ascii(fields.designItemId)
-    + '|PARTCOUNT=1|COMPONENTDESCRIPTION=' + ascii(fields.description)
+    + '|PARTCOUNT=' + partCount + '|COMPONENTDESCRIPTION=' + ascii(fields.description)
     + '|LOCATION.X=' + ox + '|LOCATION.Y=' + oy
     + '|CURRENTPARTID=1|ORIENTATION=0|SHOWHIDDENPINS=F|ISCROSSSHEETCONNECTOR=T|STYLE=0|ISMIRRORED=F');
 
@@ -129,20 +136,20 @@ export function buildSchDoc(model) {
       const x2 = Math.max(num(sh.x1), num(sh.x2));
       const y1 = Math.min(num(sh.y1), num(sh.y2));
       const y2 = Math.max(num(sh.y1), num(sh.y2));
-      recs.push('|RECORD=10|OWNERINDEX=1|OWNERPARTID=1|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
+      recs.push('|RECORD=10|OWNERINDEX=1|OWNERPARTID=' + partOf(sh) + '|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
         + '|LOCATION.X=' + du(ox * 10 + x1) + '|LOCATION.Y=' + du(oy * 10 + y1)
         + '|CORNER.X=' + du(ox * 10 + x2) + '|CORNER.Y=' + du(oy * 10 + y2)
         + '|CORNERXRADIUS=0|CORNERYRADIUS=0|TRANSPARENT=F|LINEWIDTH=1|COLOR=128|LINESTYLE=0');
     } else if (kind === 'ellipse') {
       // Record 8 is the ellipse; record 12 is an arc (the old writer used 12 for
       // ellipses, which only looked right for full 0–360 circles).
-      recs.push('|RECORD=8|OWNERINDEX=1|OWNERPARTID=1|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
+      recs.push('|RECORD=8|OWNERINDEX=1|OWNERPARTID=' + partOf(sh) + '|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
         + unitField('LOCATION.X', ox * 10 + num(sh.x)) + unitField('LOCATION.Y', oy * 10 + num(sh.y))
         + unitField('RADIUS', num(sh.rx)) + unitField('SECONDARYRADIUS', num(sh.ry))
         + '|LINEWIDTH=1|COLOR=128|LINESTYLE=0|TRANSPARENT=F');
     } else if (kind === 'arc') {
       const r = num(sh.r) || Math.max(num(sh.rx), num(sh.ry));
-      recs.push('|RECORD=12|OWNERINDEX=1|OWNERPARTID=1|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
+      recs.push('|RECORD=12|OWNERINDEX=1|OWNERPARTID=' + partOf(sh) + '|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
         + unitField('LOCATION.X', ox * 10 + num(sh.x)) + unitField('LOCATION.Y', oy * 10 + num(sh.y))
         + unitField('RADIUS', r) + unitField('SECONDARYRADIUS', r)
         + '|STARTANGLE=' + angleText(sh.start) + '|ENDANGLE=' + angleText(sh.end == null ? 360 : sh.end)
@@ -152,7 +159,7 @@ export function buildSchDoc(model) {
       if (pts.length < 2) { skippedShapes++; continue; }
       // EasyEDA closes a polygon by repeating the first vertex in the record.
       if (kind === 'polygon' && pts.length >= 3) pts.push(pts[0]);
-      let line = '|RECORD=6|OWNERINDEX=1|OWNERPARTID=1|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
+      let line = '|RECORD=6|OWNERINDEX=1|OWNERPARTID=' + partOf(sh) + '|ISNOTACCESIBLE=T|INDEXINSHEET=' + (indexInSheet++)
         + '|LINEWIDTH=1|COLOR=128|LINESTYLE=0|LOCATIONCOUNT=' + pts.length;
       pts.forEach(([x, y], i) => {
         line += unitField('X' + (i + 1), ox * 10 + x) + unitField('Y' + (i + 1), oy * 10 + y);
@@ -174,7 +181,7 @@ export function buildSchDoc(model) {
     const bodyY = num(pin.y) - dy * length;
     const conglomerate = 56 | outward; // 0x38 = show name + show designator + ...
     const electrical = SCH_ELECTRICAL[String(pin.electrical || '').toLowerCase()];
-    recs.push('|RECORD=2|OWNERINDEX=1|OWNERPARTID=1|ISNOTACCESIBLE=T|ELECTRICAL=' + (electrical == null ? 4 : electrical)
+    recs.push('|RECORD=2|OWNERINDEX=1|OWNERPARTID=' + partOf(pin) + '|ISNOTACCESIBLE=T|ELECTRICAL=' + (electrical == null ? 4 : electrical)
       + '|COLOR=0|PINNAME_POSITIONCONGLOMERATE=16|NAME_CUSTOMFONTID=4'
       + '|PINDESIGNATOR_POSITIONCONGLOMERATE=16|DESIGNATOR_CUSTOMFONTID=4'
       + '|DESIGNATOR=' + ascii(pin.number) + '|NAME=' + ascii(pin.name || '~')

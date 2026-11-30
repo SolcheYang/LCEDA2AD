@@ -310,7 +310,12 @@ async function main() {
   }
   const wantPins = model.symbol.pins.length;
   const wantPads = model.footprint.pads.length;
+  const partCountOf = (sym) => Math.max(1, Math.round(Number(sym && sym.partCount) || 1),
+    ...((sym && sym.pins) || []).map((p) => Math.round(Number(p.part) || 1)),
+    ...((sym && sym.shapes) || []).map((s) => Math.round(Number(s.part) || 1)));
+  const wantParts = partCountOf(model.symbol);
   log('model: ' + model.lcsc + ' ' + (model.package || '') + ' pins=' + wantPins + ' pads=' + wantPads
+    + ' parts=' + wantParts
     + ' designator=' + schlibFields(model).designator);
   log('paths: OUT_DIR=' + OUT_DIR);
   log('paths: LIB_SCH=' + LIB_SCH);
@@ -350,7 +355,8 @@ async function main() {
   try {
     const schParsed = parseSchDoc(schBuilt.text);
     const pcbParsed = parsePcbDoc(pcbBuilt.text);
-    log('DOCS parsed source=generated sch pins=' + schParsed.stats.pins + ' rects=' + schParsed.stats.rects
+    log('DOCS parsed source=generated sch pins=' + schParsed.stats.pins + ' parts=' + schParsed.partCount
+      + ' rects=' + schParsed.stats.rects
       + ' ellipses=' + schParsed.stats.ellipses + ' arcs=' + schParsed.stats.arcs
       + ' polylines=' + schParsed.stats.polylines + ' polygons=' + schParsed.stats.polygons
       + ' | pcb pads=' + pcbParsed.stats.pads
@@ -358,6 +364,9 @@ async function main() {
       + ' regions=' + pcbParsed.stats.regions + ' texts=' + pcbParsed.stats.texts);
     if (schParsed.stats.pins !== wantPins) {
       fail('生成的 SchDoc 引脚数 ' + schParsed.stats.pins + ' 与元件模型 ' + wantPins + ' 不一致');
+    }
+    if (schParsed.partCount !== wantParts) {
+      fail('生成的 SchDoc 部件数 ' + schParsed.partCount + ' 与元件模型 ' + wantParts + ' 不一致');
     }
     if (pcbParsed.stats.pads !== wantPads) {
       fail('生成的 PcbDoc 焊盘数 ' + pcbParsed.stats.pads + ' 与元件模型 ' + wantPads + ' 不一致');
@@ -371,7 +380,12 @@ async function main() {
     docModel = {
       ...model,
       package: pcbParsed.pattern || model.package,
-      symbol: { pins: schParsed.pins, shapes: schParsed.shapes, texts: [] },
+      symbol: {
+        partCount: schParsed.partCount,
+        pins: schParsed.pins,
+        shapes: schParsed.shapes,
+        texts: [],
+      },
       footprint: {
         pads: pcbParsed.pads.map((p) => {
           const api = apiPads.get(String(p.number));
@@ -405,7 +419,8 @@ async function main() {
     };
   }
   const pkg = String(docModel.package || '');
-  log('DOCS source=' + docSource + ' package=' + pkg + ' pins=' + docModel.symbol.pins.length
+  log('DOCS source=' + docSource + ' package=' + pkg + ' parts=' + partCountOf(docModel.symbol)
+    + ' pins=' + docModel.symbol.pins.length
     + ' pads=' + docModel.footprint.pads.length
     + ' regions=' + ((docModel.footprint.regions || []).length));
 

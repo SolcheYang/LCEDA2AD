@@ -44,9 +44,11 @@ const KNOWN_STEPS = ['schlib_part', 'schlib', 'pcblib_part', 'pcblib'];
 // library scope at "Any" (no ModelDatafile0 path), so an older SchLib must be
 // redrawn. v18 (SCH): hidden Manufacturer and Datasheet parameters, the latter
 // holding the datasheet URL so Altium exposes it as the component's datasheet
-// link, so a v17 SchLib must be redrawn as well.
+// link, so a v17 SchLib must be redrawn as well. v19 (SCH): EasyEDA multi-unit
+// symbols become real Altium multi-part components (PartCount / OwnerPartId),
+// one part per EasyEDA subpart, so a v18 SchLib must be redrawn.
 const PIN_SUFFIX = '-p' + (process.env.PIN_LENGTH_MIL || 150);
-export const LIB_MARKER_SCH = 'LCEDA2AD-v18' + PIN_SUFFIX;
+export const LIB_MARKER_SCH = 'LCEDA2AD-v19' + PIN_SUFFIX;
 export const LIB_MARKER_PCB = 'LCEDA2AD-v14' + PIN_SUFFIX;
 // Kept for callers that predate the split; it tracks the PCB library.
 export const LIB_MARKER = LIB_MARKER_PCB;
@@ -241,7 +243,18 @@ function symbolBBox(shapes, pins) {
 export function buildSymbolBody(model, lcsc) {
   const out = [];
   const sym = model.symbol || {};
+  const pins = Array.isArray(sym.pins) ? sym.pins : [];
+  const shapes = Array.isArray(sym.shapes) ? sym.shapes : [];
   const fields = schlibFields(model);
+  // Multi-unit symbols: EasyEDA sub-document N becomes Altium part N. A missing
+  // `part` tag means part 1, so single-unit models keep the old output exactly.
+  const partOf = (item) => Math.max(1, Math.round(Number(item && item.part) || 1));
+  const partCount = Math.max(1, Math.round(Number(sym.partCount) || 1),
+    ...pins.map(partOf), ...shapes.map(partOf));
+  const bboxOfPart = (partNo) => symbolBBox(
+    shapes.filter((sh) => partOf(sh) === partNo),
+    pins.filter((pin) => partOf(pin) === partNo),
+  );
   // quoteWide keeps Chinese / Ω / ± intact (the .pas file is written as GBK).
   out.push("    W('BS libref');");
   out.push('    Target.LibReference         := ' + quoteWide(fields.designItemId) + ';');
@@ -255,23 +268,44 @@ export function buildSymbolBody(model, lcsc) {
   out.push('    Target.Comment.Text         := ' + quoteWide(fields.comment) + ';');
   out.push("    W('BS commenthidden');");
   out.push('    Target.Comment.IsHidden     := True;');
-  const bbox = symbolBBox(sym.shapes, sym.pins);
-  const valueX = Math.round(bbox.maxX + VALUE_MARGIN_MIL);
-  const valueY = Math.round(bbox.minY - VALUE_MARGIN_MIL);
+  // PartCount must be in place before any primitive is added, otherwise the
+  // OwnerPartId of the later parts has nothing to attach to.
+  if (partCount > 1) {
+    out.push("    W('BS parts " + partCount + "');");
+    out.push('    SetComponentParts(Target, ' + partCount + ');');
+  }
+  const bbox = symbolBBox(shapes, pins);
+  // Shared (OwnerPartId=-1) parameters hang below part 1's lower-right corner.
+  const anchorBbox = partCount > 1 ? bboxOfPart(1) : bbox;
+  const valueX = Math.round(anchorBbox.maxX + VALUE_MARGIN_MIL);
+  const valueY = Math.round(anchorBbox.minY - VALUE_MARGIN_MIL);
   const value = String(model.value || '').trim();
   if (value) {
-    out.push("    W('BS valueparam " + valueX + "," + valueY + "');");
-    out.push("    AddParameter(Target, 'Value', " + quoteWide(value) + ', False, ' + valueX + ', ' + valueY + ');');
+    if (partCount > 1) {
+      // A shared Value would sit at one location for every part and can be far
+      // from a differently-shaped unit. Give each part its own visible Value
+      // field at that part's own lower-right corner instead.
+      for (let partNo = 1; partNo <= partCount; partNo += 1) {
+        const partBbox = bboxOfPart(partNo);
+        const vx = Math.round(partBbox.maxX + VALUE_MARGIN_MIL);
+        const vy = Math.round(partBbox.minY - VALUE_MARGIN_MIL);
+        out.push("    W('BS valueparam " + partNo + " " + vx + "," + vy + "');");
+        out.push("    AddParameter(Target, 'Value', " + quoteWide(value) + ', False, ' + vx + ', ' + vy + ', ' + partNo + ');');
+      }
+    } else {
+      out.push("    W('BS valueparam " + valueX + "," + valueY + "');");
+      out.push("    AddParameter(Target, 'Value', " + quoteWide(value) + ', False, ' + valueX + ', ' + valueY + ', 0);');
+    }
   }
   // The LCSC number is metadata, not a visible field: keep it as a hidden
   // parameter so it appears in the Parameters pane (and BOM exports) without
-  // painting extra text on the symbol.
+  // painting extra text on the symbol. OwnerPartId 0 = shared by every part.
   const lcscText = String(lcsc || model.lcsc || '').trim();
   let paramY = valueY;
   if (lcscText) {
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS lcscparam " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, '立创编号', " + quoteWide(lcscText) + ', True, ' + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, '立创编号', " + quoteWide(lcscText) + ', True, ' + valueX + ', ' + paramY + ', 0);');
   }
   // User-editable "Type" parameter. Like 立创编号 it is metadata: hidden on the
   // symbol, visible in Altium's Parameters pane / BOM exports. Omitted while the
@@ -280,7 +314,7 @@ export function buildSymbolBody(model, lcsc) {
   if (typeText) {
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS typeparam " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, 'Type', " + quoteWide(typeText) + ', True, ' + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, 'Type', " + quoteWide(typeText) + ', True, ' + valueX + ', ' + paramY + ', 0);');
   }
   // Manufacturer / Datasheet, using the same parameter names as the official
   // LCSC Altium libraries (`Name=Manufacturer`, `Name=Datasheet` with the PDF
@@ -291,30 +325,31 @@ export function buildSymbolBody(model, lcsc) {
   if (manufacturerText) {
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS manufacturerparam " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, 'Manufacturer', " + quoteWide(manufacturerText) + ', True, ' + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, 'Manufacturer', " + quoteWide(manufacturerText) + ', True, ' + valueX + ', ' + paramY + ', 0);');
   }
   const datasheetText = String(fields.datasheet || '').trim();
   if (datasheetText) {
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS datasheetparam " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, 'Datasheet', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, 'Datasheet', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ', 0);');
     // Altium's documented clickable-link mechanism: a ComponentLinknDescription
     // / ComponentLinknURL pair shows up as References >> Datasheet on the placed
     // component. Keep both so the link works whether Altium reads the Datasheet
     // parameter (LCSC's own libraries) or the ComponentLink pair.
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS datasheetlinkdesc " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, 'ComponentLink1Description', 'Datasheet', True, " + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, 'ComponentLink1Description', 'Datasheet', True, " + valueX + ', ' + paramY + ', 0);');
     paramY -= VALUE_MARGIN_MIL;
     out.push("    W('BS datasheetlinkurl " + valueX + "," + paramY + "');");
-    out.push("    AddParameter(Target, 'ComponentLink1URL', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ');');
+    out.push("    AddParameter(Target, 'ComponentLink1URL', " + quoteWide(datasheetText) + ', True, ' + valueX + ', ' + paramY + ', 0);');
   }
-  for (const sh of sym.shapes || []) {
+  for (const sh of shapes) {
     const kind = String(sh.kind || '').toLowerCase();
+    const partNo = partOf(sh);
     if (kind === 'rect') {
-      out.push('    AddRect(Target, ' + [sh.x1, sh.y1, sh.x2, sh.y2].map(int).join(', ') + ');');
+      out.push('    AddRect(Target, ' + [sh.x1, sh.y1, sh.x2, sh.y2].map(int).join(', ') + ', ' + partNo + ');');
     } else if (kind === 'ellipse') {
-      out.push('    AddEllipse(Target, ' + [sh.x, sh.y, sh.rx, sh.ry].map(int).join(', ') + ');');
+      out.push('    AddEllipse(Target, ' + [sh.x, sh.y, sh.rx, sh.ry].map(int).join(', ') + ', ' + partNo + ');');
     } else if (kind === 'polyline' || kind === 'polygon') {
       const pts = Array.isArray(sh.points) ? sh.points : [];
       const closed = kind === 'polygon' && pts.length >= 3;
@@ -322,13 +357,13 @@ export function buildSymbolBody(model, lcsc) {
       for (let i = 0; i < segments; i++) {
         const a = pts[i];
         const b = pts[(i + 1) % pts.length];
-        out.push('    AddLine(Target, ' + [a[0], a[1], b[0], b[1]].map(int).join(', ') + ');');
+        out.push('    AddLine(Target, ' + [a[0], a[1], b[0], b[1]].map(int).join(', ') + ', ' + partNo + ');');
       }
     } else if (kind === 'arc') {
       const r = Number(sh.r) || Math.max(Number(sh.rx) || 0, Number(sh.ry) || 0);
       if (r > 0) {
         out.push('    AddArc(Target, ' + [sh.x, sh.y, r].map(int).join(', ') + ', '
-          + num(sh.start == null ? 0 : sh.start) + ', ' + num(sh.end == null ? 360 : sh.end) + ');');
+          + num(sh.start == null ? 0 : sh.start) + ', ' + num(sh.end == null ? 360 : sh.end) + ', ' + partNo + ');');
       }
     }
   }
@@ -337,22 +372,28 @@ export function buildSymbolBody(model, lcsc) {
   // name that is already shown: pins stacked at the same coordinates. Merely
   // sharing a name (GND, NC, ...) with a pin somewhere else on the symbol is
   // not a reason to hide it. The first pin at an occupied spot keeps its name;
-  // later pins whose body ends coincide drop theirs.
-  const shownNameSpots = [];
-  for (const pin of sym.pins || []) {
+  // later pins whose body ends coincide drop theirs. Each part is drawn on its
+  // own canvas, so equal coordinates in different parts are not "overlapping".
+  const shownNameSpots = new Map();
+  for (const pin of pins) {
     const p = libPinPlacement(pin);
-    const num = String(pin.number == null ? '' : pin.number);
+    const partNo = partOf(pin);
+    const spots = shownNameSpots.get(partNo) || [];
+    const pinNum = String(pin.number == null ? '' : pin.number);
     const name = String(pin.name || '~');
-    const occupied = name !== '~' && shownNameSpots.some((spot) =>
+    const occupied = name !== '~' && spots.some((spot) =>
       Math.abs(spot.x - p.x) <= PIN_NAME_OVERLAP_MIL
       && Math.abs(spot.y - p.y) <= PIN_NAME_OVERLAP_MIL);
     // '~' is the parser's "no pin name" marker; it must never be painted.
-    const showName = name !== '~' && num !== name && !occupied;
-    if (showName) shownNameSpots.push({ x: p.x, y: p.y });
+    const showName = name !== '~' && pinNum !== name && !occupied;
+    if (showName) {
+      spots.push({ x: p.x, y: p.y });
+      shownNameSpots.set(partNo, spots);
+    }
     out.push('    AddPin(Target, ' + quote(pin.number) + ', ' + quote(pin.name || '~') + ', '
       + [p.x, p.y, pin.length, p.orient].map(int).join(', ') + ', '
       + quote(String(pin.electrical || 'passive').toLowerCase()) + ', '
-      + (showName ? 'True' : 'False') + ');');
+      + (showName ? 'True' : 'False') + ', ' + partNo + ');');
   }
   return out.join('\n');
 }

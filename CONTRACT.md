@@ -16,12 +16,13 @@
   "comment": "0603WAF1002T5E",
   "designItemId": "0603WAF1002T5E",
   "symbol": {
+    "partCount": 1,
     "pins": [
       { "number": "1", "name": "~", "x": -100, "y": 0, "orient": 0,
-        "length": 100, "electrical": "passive" }
+        "length": 100, "electrical": "passive", "part": 1 }
     ],
     "shapes": [
-      { "kind": "rect", "x1": -100, "y1": -100, "x2": 100, "y2": 100 }
+      { "kind": "rect", "x1": -100, "y1": -100, "x2": 100, "y2": 100, "part": 1 }
     ],
     "texts": [ { "x": 0, "y": 160, "text": "10K", "size": 60 } ]
   },
@@ -50,6 +51,10 @@
 ```
 约定：
 - `symbol.*` 单位 **mil**，Y 轴向上，原点=元件中心。
+- `symbol.partCount` = 子模块（Altium Part）数量，默认 1。EasyEDA `result.subparts`
+  的每个文档是一个子模块；`symbol.pins[].part` / `symbol.shapes[].part` 为 1 起的
+  Part 编号（缺省 = 1）。SchLib 写入 `PartCount = partCount`，每个图元的
+  `OwnerPartId = part`；单部件元件仍为 `partCount: 1` / `part: 1`。
 - `footprint.*` 单位 **mm**，原点=封装中心。
 - `orient` ∈ {0,90,180,270}，含义=引脚从 (x,y) 指向元件的方向（0=向右伸出，引脚主体在左侧）。
 - `electrical` ∈ {input,output,bidirectional,passive,power,openCollector,openEmitter,unspecified}。
@@ -140,7 +145,7 @@ HTTP（仅 localhost，端口 43180，可用 PORT 覆盖）：
 - `GET /` → `app/public/index.html`
 - `GET /api/health` → `{ ok:true, app:"lceda2altium", version, pid, port, root, startedAt, busy, activeJobId, activeJob }`（启动器用于复用实例与停止服务；页面刷新后用 `activeJobId` 接回运行中的作业）
 - `GET /api/search?q=...` → `{ ok:true, candidates:[...] }`
-- `GET /api/preview?lcsc=C25804` → `{ ok:true, lcsc, mpn, package, value, description, fields, pinCount, padCount, symbolSvg, footprintSvg }`
+- `GET /api/preview?lcsc=C25804` → `{ ok:true, lcsc, mpn, package, value, description, fields, partCount, pinCount, padCount, symbolSvg, footprintSvg }`
   （把 ComponentModel 的符号/封装几何渲染成内联 SVG 供页面预览；只读、不落盘，结果缓存 10 分钟。
   `fields = { description, designator, comment, designItemId, type, manufacturer, datasheet }`
   是生成 SchLib 时会写入的字段默认值。

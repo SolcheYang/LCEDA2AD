@@ -1,6 +1,6 @@
 {
   "name": "lceda2altium",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "立创元件 → Altium（本地 Web 应用，依赖 iconv-lite）",

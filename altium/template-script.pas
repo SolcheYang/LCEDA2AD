@@ -64,7 +64,7 @@ Begin
     RunProcess('WorkspaceManager:SaveObject');
 End;
 
-Procedure AddPin(Target : ISch_Component; Num, PName : String; PX, PY, PLen, POrient : Integer; PElec : String; PShowName : Boolean);
+Procedure AddPin(Target : ISch_Component; Num, PName : String; PX, PY, PLen, POrient : Integer; PElec : String; PShowName : Boolean; PPartId : Integer);
 Var
     Pin : ISch_Pin;
     Rot : TRotationBy90;
@@ -84,7 +84,7 @@ Begin
     Else If PElec = 'bidirectional' Then Pin.Electrical := eElectricIO
     Else If PElec = 'power' Then Pin.Electrical := eElectricPower
     Else Pin.Electrical := eElectricPassive;
-    Pin.OwnerPartId := 1;
+    Pin.OwnerPartId := PPartId;
     Pin.OwnerPartDisplayMode := 0;
     { Visibility is decided by the emitter: hidden when the name equals the
       designator (same text twice), and when another visible pin sits at the
@@ -94,7 +94,7 @@ Begin
     Target.AddSchObject(Pin);
 End;
 
-Procedure AddRect(Target : ISch_Component; X1, Y1, X2, Y2 : Integer);
+Procedure AddRect(Target : ISch_Component; X1, Y1, X2, Y2 : Integer; PPartId : Integer);
 Var
     R : ISch_Rectangle;
 Begin
@@ -104,24 +104,24 @@ Begin
     R.IsSolid     := False;
     R.LineWidth   := eSmall;
     R.Color       := 128; // RGB(128,0,0) in BGR TColor
-    R.OwnerPartId := 1;
+    R.OwnerPartId := PPartId;
     R.OwnerPartDisplayMode := 0;
     Target.AddSchObject(R);
 End;
 
-Procedure AddLine(Target : ISch_Component; X1, Y1, X2, Y2 : Integer);
+Procedure AddLine(Target : ISch_Component; X1, Y1, X2, Y2 : Integer; PPartId : Integer);
 Var
     L : ISch_Line;
 Begin
     L := SchServer.SchObjectFactory(eLine, eCreate_Default);
     L.Location    := Point(MilsToCoord(X1), MilsToCoord(Y1));
     L.Corner      := Point(MilsToCoord(X2), MilsToCoord(Y2));
-    L.OwnerPartId := 1;
+    L.OwnerPartId := PPartId;
     L.OwnerPartDisplayMode := 0;
     Target.AddSchObject(L);
 End;
 
-Procedure AddEllipse(Target : ISch_Component; CX, CY, RX, RY : Integer);
+Procedure AddEllipse(Target : ISch_Component; CX, CY, RX, RY : Integer; PPartId : Integer);
 Var
     E : ISch_Ellipse;
 Begin
@@ -133,14 +133,14 @@ Begin
     E.Color           := 128; // RGB(128,0,0), same border color as the rectangle
     E.IsSolid         := False;    // Fill Color unchecked
     E.AreaColor       := 0;
-    E.OwnerPartId     := 1;
+    E.OwnerPartId     := PPartId;
     E.OwnerPartDisplayMode := 0;
     Target.AddSchObject(E);
 End;
 
 { Circular schematic arc: center + radius + Altium CCW start/end angles (degrees).
   EasyEDA's symbol A records are converted to exactly these values by the parser. }
-Procedure AddArc(Target : ISch_Component; CX, CY, R : Integer; SAngle, EAngle : Double);
+Procedure AddArc(Target : ISch_Component; CX, CY, R : Integer; SAngle, EAngle : Double; PPartId : Integer);
 Var
     A : ISch_Arc;
 Begin
@@ -151,7 +151,7 @@ Begin
     A.EndAngle    := EAngle;
     A.LineWidth   := eSmall;
     A.Color       := 128; // RGB(128,0,0) in BGR TColor, same as rect/ellipse
-    A.OwnerPartId := 1;
+    A.OwnerPartId := PPartId;
     A.OwnerPartDisplayMode := 0;
     Target.AddSchObject(A);
 End;
@@ -184,7 +184,7 @@ End;
 
 { Add a schematic parameter. PValue is a WideString so the EasyEDA description /
   Value (Ω, Chinese, ±) survives; IsHidden=False makes it visible. }
-Procedure AddParameter(Target : ISch_Component; PName, PValue : WideString; PHidden : Boolean; PX, PY : Integer);
+Procedure AddParameter(Target : ISch_Component; PName, PValue : WideString; PHidden : Boolean; PX, PY : Integer; PPartId : Integer);
 Var
     P : ISch_Parameter;
 Begin
@@ -201,8 +201,25 @@ Begin
           that location just beyond the symbol's lower-right corner. }
         P.Justification := eJustify_TopLeft;
         P.ShowName      := False;
+        { PPartId > 0 pins the parameter to one part (multi-part Value fields);
+          0 keeps Altium's shared OwnerPartId=-1 default used by the hidden
+          metadata parameters. }
+        If PPartId > 0 Then P.OwnerPartId := PPartId;
         Target.AddSchObject(P);
     End;
+End;
+
+{ Turn the component created by StepSchLib/StepSchLibPart into a multi-part
+  symbol. PartCount is set before any primitive is added: each primitive's
+  OwnerPartId then points at a real part instead of an invisible slot. Kept in
+  its own procedure: if a build rejects the property, only this setup step is
+  truncated (the job.log is missing the 'BS parts' marker) and the rest of
+  BuildSymbol still runs, instead of the whole procedure being cut short. }
+Procedure SetComponentParts(Target : ISch_Component; N : Integer);
+Begin
+    If N <= 1 Then Exit;
+    Target.PartCount    := N;
+    Target.CurrentPartID := 1;
 End;
 
 { Filled SOLIDREGION shapes (EasyEDA layers 5/6/7/8/12/13/14/15/99/100/101 and

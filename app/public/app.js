@@ -466,7 +466,8 @@ function setPreviewMessage(text, isError) {
 function renderPreview(data) {
   el.previewEmpty.hidden = true;
   el.previewPanes.hidden = false;
-  const meta = [data.lcsc, data.mpn, data.package].filter(Boolean).join(' · ');
+  const meta = [data.lcsc, data.mpn, data.package].filter(Boolean).join(' · ')
+    + (Number(data.partCount) > 1 ? ' · ' + data.partCount + ' 部件' : '');
   el.previewMeta.textContent = meta;
   el.previewMeta.title = meta;
   // SVG 由本地服务端根据解析出的几何数据生成（文本已转义），直接内嵌。
